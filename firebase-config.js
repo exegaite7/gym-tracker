@@ -13,10 +13,10 @@
 // (sin cuentas), igual que antes.
 // =========================================================
 export const firebaseConfig = {
-  apiKey: "PEGAR_ACA",
-  authDomain: "PEGAR_ACA",
-  projectId: "PEGAR_ACA",
-  storageBucket: "PEGAR_ACA",
-  messagingSenderId: "PEGAR_ACA",
-  appId: "PEGAR_ACA",
+  apiKey: "AIzaSyC9lG2k3Agp8GKDde1tMDSMdUE_gFf-fq0",
+  authDomain: "ironlog-121f4.firebaseapp.com",
+  projectId: "ironlog-121f4",
+  storageBucket: "ironlog-121f4.firebasestorage.app",
+  messagingSenderId: "748244363641",
+  appId: "1:748244363641:web:3eb6637a2133182697e7a8",
 };
