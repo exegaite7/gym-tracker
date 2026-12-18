@@ -1,5 +1,5 @@
 // =========================================================
-// CLOUD.JS — Inicio de sesión con Google + guardado en la nube
+// CLOUD.JS — Inicio de sesión con Google + sincronización en vivo
 //
 // Por qué está en un archivo aparte:
 //  - Firebase se carga como "módulo" (import ... from ...).
@@ -8,9 +8,14 @@
 //    index.html  → expone window.app   (datos y pantalla)
 //    cloud.js    → expone window.cloud (login, logout, guardar)
 //
-// Cómo se guardan los datos en Firestore (la base de datos de Firebase):
-//    colección "users" → un documento por usuario (su id) → { routines, sessions }
-//  Es como un fichero: un cajón (users) con una carpeta por persona.
+// Cómo se guardan los datos en Firestore:
+//    users/<id del usuario> → {
+//      routines:   { pecho: [...], espalda: [...], ... },
+//      sessionMap: { "pecho_2026-12-18": {...}, "piernas_2026-12-19": {...} }
+//    }
+//  Cada entrenamiento tiene su propio casillero en sessionMap. Al guardar
+//  tocamos SOLO ese casillero, así dos dispositivos no se pisan entre sí.
+//  (Límite de Firestore: 1 MB por documento. Alcanza para varios años.)
 // =========================================================
 import { firebaseConfig } from './firebase-config.js';
 
@@ -27,20 +32,44 @@ if (!firebaseConfig.apiKey || firebaseConfig.apiKey === 'PEGAR_ACA') {
   });
 }
 
+// Lista de entrenamientos → casilleros. La clave es rutina + fecha: si cargás
+// el mismo día desde dos dispositivos, es UN entrenamiento y no dos repetidos.
+function toMap(sessions) {
+  const map = {};
+  (sessions || []).forEach(s => { const id = `${s.day}_${s.date}`; map[id] = { ...s, id }; });
+  return map;
+}
+
 async function start() {
   // Importamos Firebase desde su CDN (no hace falta instalar nada)
-  const V = '10.12.2';
-  const { initializeApp } = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`);
+  const CDN = 'https://www.gstatic.com/firebasejs/10.12.2';
+  const { initializeApp } = await import(`${CDN}/firebase-app.js`);
   const { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signOut, onAuthStateChanged } =
-    await import(`https://www.gstatic.com/firebasejs/${V}/firebase-auth.js`);
-  const { getFirestore, doc, getDoc, setDoc, serverTimestamp } =
-    await import(`https://www.gstatic.com/firebasejs/${V}/firebase-firestore.js`);
+    await import(`${CDN}/firebase-auth.js`);
+  const {
+    initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+    doc, onSnapshot, setDoc, updateDoc, runTransaction, deleteField, FieldPath, serverTimestamp,
+    terminate, clearIndexedDbPersistence,
+  } = await import(`${CDN}/firebase-firestore.js`);
 
   const fb = initializeApp(firebaseConfig);
   const auth = getAuth(fb);
-  const store = getFirestore(fb);
-  let uid = null;
-  let timer = null;
+  // Caché persistente: lo que anotás sin señal queda en el dispositivo
+  // (aunque cierres la página) y Firebase lo sube cuando vuelve internet.
+  const store = initializeFirestore(fb, {
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+    ignoreUndefinedProperties: true,
+  });
+
+  let ref = null;        // documento del usuario conectado
+  let stop = null;       // función para dejar de escuchar
+  let preparing = false; // evita crear o convertir la cuenta dos veces
+
+  function fail(e) {
+    console.error(e);
+    stop?.(); stop = null;
+    app.setAuth({ status: 'off', error: 'Entraste, pero no se pudieron leer tus datos (' + (e.code || e.message) + ').' });
+  }
 
   window.cloud = {
     async login() {
@@ -56,54 +85,81 @@ async function start() {
         }
       }
     },
-    logout: () => signOut(auth),
 
-    // Guardar en la nube. Usamos un "debounce": si guardás 5 veces seguidas
-    // en 1 segundo, solo mandamos la última. Ahorra escrituras (Firebase
-    // gratis tiene un límite diario) y evita que se pisen entre sí.
-    push(data) {
-      if (!uid) return;
-      clearTimeout(timer);
-      app.setAuth({ sync: 'saving' });
-      timer = setTimeout(async () => {
-        try {
-          await setDoc(doc(store, 'users', uid), { routines: data.routines, sessions: data.sessions, updatedAt: serverTimestamp() });
-          app.setAuth({ sync: 'ok' });
-        } catch (e) {
-          console.error(e);
-          app.setAuth({ sync: 'error' });
-        }
-      }, 800);
+    async logout() {
+      stop?.(); stop = null;
+      await signOut(auth);
+      // Borramos la copia guardada en este navegador (por si es una compu compartida)
+      try { await terminate(store); await clearIndexedDbPersistence(store); } catch (e) { console.warn(e); }
+      location.reload();
+    },
+
+    // Sube solo lo que cambió: { routines: {pecho: [...]}, upsert: [sesiones], remove: [ids] }
+    push({ routines, upsert, remove }) {
+      if (!ref) return;
+      const args = [];
+      // FieldPath apunta a UN casillero: "dentro de sessionMap, el que se llama X"
+      Object.entries(routines).forEach(([day, list]) => args.push(new FieldPath('routines', day), list));
+      upsert.forEach(s => args.push(new FieldPath('sessionMap', s.id), s));
+      remove.forEach(id => args.push(new FieldPath('sessionMap', id), deleteField()));
+      if (!args.length) return;
+      updateDoc(ref, 'updatedAt', serverTimestamp(), ...args).catch(e => {
+        console.error(e);
+        app.setAuth({ sync: 'error' });
+        app.toast('No se pudo guardar en la nube (' + e.code + ')');
+      });
     },
   };
 
+  // Primera vez con cuenta: subimos lo que había anotado sin cuenta en este navegador
+  async function createAccount() {
+    const g = app.guestData();
+    await setDoc(ref, { routines: g.routines, sessionMap: toMap(g.sessions), updatedAt: serverTimestamp() });
+    app.toast('¡Cuenta creada! Subimos tus datos de este navegador.');
+  }
+
+  // Versión anterior: los entrenamientos eran una sola lista ("sessions").
+  // Los pasamos a casilleros. La transacción relee el documento antes de escribir:
+  // si otro dispositivo ya lo convirtió, no hace nada.
+  function convertOldFormat() {
+    return runTransaction(store, async tx => {
+      const d = (await tx.get(ref)).data();
+      if (!Array.isArray(d.sessions)) return;
+      tx.update(ref, { sessionMap: { ...toMap(d.sessions), ...(d.sessionMap || {}) }, sessions: deleteField() });
+    });
+  }
+
+  function prepare(job) {
+    if (preparing) return;
+    preparing = true;
+    job().catch(fail).finally(() => { preparing = false; });
+  }
+
   // Firebase nos avisa cada vez que alguien entra o sale (también al recargar la página)
-  onAuthStateChanged(auth, async user => {
-    if (!user) {
-      uid = null;
-      app.signedOut();
-      return;
-    }
-    uid = user.uid;
-    app.setAuth({ status: 'loading' });
-    try {
-      const ref = doc(store, 'users', uid);
-      const snap = await getDoc(ref);
-      let data;
-      if (snap.exists()) {
-        // Ya tenía cuenta: traemos sus datos de la nube
-        data = snap.data();
-      } else {
-        // Primera vez: subimos lo que tenía anotado sin cuenta en este navegador
-        // (así no pierde lo que cargó antes de registrarse)
-        data = app.guestData();
-        await setDoc(ref, { routines: data.routines, sessions: data.sessions, updatedAt: serverTimestamp() });
-        app.toast('¡Cuenta creada! Subimos tus datos de este navegador.');
+  onAuthStateChanged(auth, user => {
+    stop?.(); stop = null;
+    if (!user) { ref = null; app.signedOut(); return; }
+
+    ref = doc(store, 'users', user.uid);
+    const who = { uid: user.uid, name: user.displayName || user.email, photo: user.photoURL };
+    app.setAuth({ status: 'loading', error: '' });
+    const slow = setTimeout(() => app.setAuth({ status: 'loading', error: 'Sin conexión. Tu registro se va a cargar solo cuando vuelva internet.' }), 8000);
+
+    // onSnapshot = "avisame ahora y cada vez que cambie", venga de donde venga el cambio
+    const unsub = onSnapshot(ref, { includeMetadataChanges: true }, snap => {
+      const { fromCache, hasPendingWrites } = snap.metadata;
+      if (!snap.exists()) {
+        // Ojo: "no está en la caché" no significa "no existe". Solo creamos
+        // la cuenta si lo confirmó el servidor.
+        if (!fromCache) prepare(createAccount);
+        return;
       }
-      app.signedIn({ uid, name: user.displayName || user.email, photo: user.photoURL }, data);
-    } catch (e) {
-      console.error(e);
-      app.setAuth({ status: 'off', error: 'Entraste, pero no se pudieron leer tus datos (' + (e.code || e.message) + '). Revisá las reglas de Firestore.' });
-    }
+      const d = snap.data();
+      if (Array.isArray(d.sessions)) { if (!fromCache) prepare(convertOldFormat); return; }
+      clearTimeout(slow);
+      const sessions = Object.entries(d.sessionMap || {}).map(([id, s]) => ({ ...s, id }));
+      app.cloudData(who, { routines: d.routines, sessions }, hasPendingWrites ? 'saving' : 'ok');
+    }, e => { clearTimeout(slow); fail(e); });
+    stop = () => { clearTimeout(slow); unsub(); };
   });
 }

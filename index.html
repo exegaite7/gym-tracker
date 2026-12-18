@@ -465,7 +465,6 @@ const DEFAULT_ROUTINES = {
 
 const KEY = 'ironlog-v1';           // datos "sin cuenta" (invitado)
 const MODE_KEY = 'ironlog-mode';     // recuerda si elegiste "usar sin cuenta"
-let currentKey = KEY;                // con cuenta pasa a ser 'ironlog-v1-<id del usuario>'
 
 // Se asegura de que los datos tengan la forma correcta (por si vienen incompletos de la nube)
 function normalize(d) {
@@ -482,12 +481,44 @@ function load(key = KEY) {
 }
 let db = load();
 
-// Guardar = 1) copia en el navegador (rápido, funciona sin internet)
-//           2) si iniciaste sesión, también en la nube
+// Guardar:
+//  - sin cuenta → en este navegador
+//  - con cuenta → en la nube, y SOLO lo que cambió (ver diffFromCloud)
 function save() {
-  localStorage.setItem(currentKey, JSON.stringify(db));
-  if (auth.status === 'in') window.cloud?.push(db);
+  if (auth.status === 'in') window.cloud.push(diffFromCloud());
+  else localStorage.setItem(KEY, JSON.stringify(db));
 }
+
+/* ---------- ¿Qué cambió? ----------
+   "base" es una foto (en texto) de lo último que sabemos que hay en la nube.
+   Comparando tus datos contra esa foto sabemos qué entrenamiento tocaste,
+   y subimos únicamente ese. Lo demás ni se menciona: por eso no puede pisar
+   lo que anotaste en otro dispositivo. */
+let base = { routines: {}, sessions: {} };
+function photo(data) {
+  return {
+    routines: Object.fromEntries(Object.entries(data.routines).map(([day, list]) => [day, JSON.stringify(list)])),
+    sessions: Object.fromEntries(data.sessions.map(s => [s.id, JSON.stringify(s)])),
+  };
+}
+function diffFromCloud() {
+  const now = photo(db);
+  const changes = {
+    routines: Object.fromEntries(Object.entries(db.routines).filter(([day]) => now.routines[day] !== base.routines[day])),
+    upsert: db.sessions.filter(s => now.sessions[s.id] !== base.sessions[s.id]),
+    remove: Object.keys(base.sessions).filter(id => !(id in now.sessions)),
+  };
+  base = now;
+  return structuredClone(changes); // copia: si seguís editando, no altera lo que se está subiendo
+}
+// Texto con las claves ordenadas. Firestore puede devolver {r,w} donde nosotros
+// mandamos {w,r}: son iguales, pero JSON.stringify solo los vería distintos.
+const stable = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x)
+  ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x);
+const sameData = (a, b) => {
+  const f = d => stable({ r: d.routines, s: [...d.sessions].sort((x, y) => x.id < y.id ? -1 : 1) });
+  return f(a) === f(b);
+};
 
 /* ---------- Estado de la sesión (login) ----------
    status: 'loading' → todavía no sabemos si hay alguien conectado
@@ -503,25 +534,37 @@ window.app = {
   setAuth(patch) { Object.assign(auth, patch); patch.status ? rerender(false) : paintAuth(); },
   guestData: () => load(KEY),
   toast: msg => toast(msg),
-  signedIn(user, data) {
-    localStorage.removeItem(MODE_KEY);
-    currentKey = KEY + '-' + user.uid;
-    db = normalize(data);
-    localStorage.setItem(currentKey, JSON.stringify(db));
-    auth = { status: 'in', user, sync: 'ok', error: '' };
-    current = route(); rerender();
+  // Llega cada vez que hay novedades en la nube: al entrar, cuando guardás vos
+  // y cuando guardás desde otro dispositivo
+  cloudData(user, data, sync) {
+    const first = auth.status !== 'in';
+    const next = normalize(data);
+    const changed = first || !sameData(db, next);
+    auth = { status: 'in', user, sync, error: '' };
+    if (!changed) { paintAuth(); return; } // es el eco de nuestro propio guardado
+    db = next;
+    base = photo(db);
+    if (first) {
+      localStorage.removeItem(MODE_KEY);
+      localStorage.removeItem(KEY + '-' + user.uid); // copia que dejaba la versión anterior
+      current = route(); rerender();
+      return;
+    }
+    // Si estás a mitad de cargar pesos, no redibujamos: perderías lo que estás escribiendo
+    if (current.view === 'day' && draft.dirty) { paintAuth(); return; }
+    if (current.view === 'day') buildDraft(draft.day, draft.date);
+    rerender(false);
   },
   signedOut() {
-    // Si salió, borramos la copia de SU cuenta de este navegador (por si es una compu compartida)
-    if (currentKey !== KEY) localStorage.removeItem(currentKey);
-    currentKey = KEY; db = load(KEY);
+    db = load(KEY);
     auth = { status: 'out', user: null, sync: '', error: '' };
     current = route(); rerender();
   },
 };
 function useGuest() { localStorage.setItem(MODE_KEY, 'guest'); rerender(); }
 function logout() {
-  if (!confirm('¿Cerrar sesión? Tus datos quedan guardados en tu cuenta.')) return;
+  if (!confirm(auth.sync === 'ok' ? '¿Cerrar sesión? Tus datos quedan guardados en tu cuenta.'
+    : 'Hay cambios que todavía NO se subieron a tu cuenta. Si salís ahora, se pierden. ¿Salir igual?')) return;
   localStorage.removeItem(MODE_KEY);
   window.cloud?.logout();
 }
@@ -719,6 +762,7 @@ function lastTime(exId, beforeDate) {
 // Copia los pesos de la última vez (los que estaban como pista gris)
 function copyWeights(i) {
   const list = i === undefined ? draft.entries : [draft.entries[i]];
+  draft.dirty = true;
   list.forEach(e => e.sets.forEach(s => { if (s.w === '' && s.ph !== undefined) s.w = s.ph; }));
   rerender(false);
 }
@@ -818,34 +862,42 @@ function renderEx(e, i) {
 }
 
 /* ---------- Acciones sobre el borrador ---------- */
+// draft.dirty = "hay cosas escritas sin guardar": evita que la sincronización las borre
 function setVal(i, j, k, v) {
+  draft.dirty = true;
   draft.entries[i].sets[j][k] = v;
   // Actualizamos solo el "= X kg" sin redibujar todo (si redibujáramos, perderías el foco del input)
   const e = draft.entries[i];
   if (k === 'w' && e.mode === 'lado') document.getElementById(`tot-${i}-${j}`).textContent = '= ' + totalKg(v, 'lado') + ' kg';
 }
 function addSet(i) {
+  draft.dirty = true;
   const s = draft.entries[i].sets; const prev = s.at(-1);
   s.push({ w: prev?.w ?? '', r: prev?.r ?? '' }); // copia la serie anterior: casi siempre repetís peso
   rerender(false);
 }
-function removeSet(i, j) { draft.entries[i].sets.splice(j, 1); rerender(false); }
+function removeSet(i, j) { draft.dirty = true; draft.entries[i].sets.splice(j, 1); rerender(false); }
 function setMode(i, m) {
+  draft.dirty = true;
   draft.entries[i].mode = m;
   const r = db.routines[draft.day].find(x => x.id === draft.entries[i].exId);
   if (r) { r.mode = m; save(); } // recordamos tu preferencia para la próxima vez
   rerender(false);
 }
 function moveEx(i, dir) {
-  const j = i + dir; const list = db.routines[draft.day];
+  const j = i + dir;
   if (j < 0 || j >= draft.entries.length) return;
   [draft.entries[i], draft.entries[j]] = [draft.entries[j], draft.entries[i]];
-  [list[i], list[j]] = [list[j], list[i]];
+  // Ordenamos la rutina por id y no por posición: pudo haber cambiado desde otro dispositivo
+  const pos = id => { const k = draft.entries.findIndex(e => e.exId === id); return k < 0 ? Infinity : k; };
+  db.routines[draft.day].sort((a, b) => { const x = pos(a.id), y = pos(b.id); return x === y ? 0 : x - y; });
   save(); rerender(false);
 }
 function removeEx(i) {
   if (!confirm(`¿Quitar "${draft.entries[i].name}" de la rutina de ${dayName(draft.day)}? (El historial se conserva)`)) return;
-  db.routines[draft.day].splice(i, 1); draft.entries.splice(i, 1); save(); rerender(false);
+  const id = draft.entries[i].exId;
+  db.routines[draft.day] = db.routines[draft.day].filter(x => x.id !== id);
+  draft.entries.splice(i, 1); save(); rerender(false);
 }
 function saveSession() {
   // Qué series guardamos:
@@ -859,9 +911,9 @@ function saveSession() {
   }));
   if (!entries.some(e => e.sets.length)) { toast('Cargá al menos un peso antes de guardar'); return; }
   const idx = db.sessions.findIndex(s => s.day === draft.day && s.date === draft.date);
-  const session = { id: idx >= 0 ? db.sessions[idx].id : uid(), day: draft.day, date: draft.date, entries };
+  const session = { id: idx >= 0 ? db.sessions[idx].id : `${draft.day}_${draft.date}`, day: draft.day, date: draft.date, entries };
   if (idx >= 0) db.sessions[idx] = session; else db.sessions.push(session);
-  save(); draft.editing = true; toast('¡Entrenamiento guardado! 💪'); rerender(false);
+  save(); draft.editing = true; draft.dirty = false; toast('¡Entrenamiento guardado! 💪'); rerender(false);
 }
 function deleteSession(id) {
   const s = db.sessions.find(x => x.id === id);
@@ -1054,7 +1106,7 @@ function renderLogin() {
 // Zona de la derecha del menú: botón de login o el usuario conectado
 function paintAuth() {
   const box = document.getElementById('authBox');
-  const syncTxt = { ok: '✓ En la nube', saving: 'Guardando…', error: '⚠ Sin sincronizar' }[auth.sync] || '';
+  const syncTxt = { ok: '✓ En la nube', saving: navigator.onLine ? 'Guardando…' : 'Sin señal: se sube después', error: '⚠ Sin sincronizar' }[auth.sync] || '';
   if (auth.status === 'in') {
     const u = auth.user;
     box.innerHTML = `<span class="sync ${auth.sync}">${syncTxt}</span>
@@ -1078,7 +1130,7 @@ function rerender(scrollTop = true) {
   // ¿Mostramos la pantalla de login en vez de la app?
   const needLogin = !isGuest() && (auth.status === 'out' || auth.status === 'loading');
   if (needLogin) {
-    app.innerHTML = auth.status === 'loading' ? `<div class="login"><p>Cargando…</p></div>` : renderLogin();
+    app.innerHTML = auth.status === 'loading' ? `<div class="login"><p>${esc(auth.error || 'Cargando…')}</p></div>` : renderLogin();
     document.getElementById('navLinks').innerHTML = '';
     return;
   }
@@ -1097,9 +1149,11 @@ window.addEventListener('hashchange', () => {
   // Dentro del calendario no saltamos arriba al tocar un día (sería molesto)
   rerender(!(wasCal && current.view === 'cal'));
 });
+window.addEventListener('online', paintAuth);
+window.addEventListener('offline', paintAuth);
 rerender();
 </script>
 <!-- Inicio de sesión y nube (archivo aparte porque Firebase usa "módulos") -->
-<script type="module" src="cloud.js"></script>
+<script type="module" src="cloud.js?v=2"></script>
 </body>
 </html>
