@@ -657,6 +657,7 @@ function renderDay(day) {
       <small>${s.entries.filter(e => e.sets.length).length} ejercicios · ${Math.round(sessionVolume(s)).toLocaleString('es-AR')} kg de volumen${sessionMins(s) ? ` · ${fmtMins(sessionMins(s))} de cardio` : ''}</small></div>
       <div style="display:flex;gap:8px">
         <a class="btn btn-ghost btn-sm" href="#/dia/${day}/${s.date}">Ver / editar</a>
+        <button class="btn btn-ghost btn-sm" data-click='["openMove","${esc(s.id)}"]'>Mover</button>
         <button class="icon-btn danger" data-click='["deleteSession","${esc(s.id)}"]' aria-label="Borrar sesión">×</button>
       </div></div>`;
   }).join('');
@@ -863,6 +864,44 @@ function saveSession() {
   dropDraft(draft.day, draft.date);
   toast('¡Entrenamiento guardado! 💪'); rerender(false);
 }
+/* ---------- Mover un entrenamiento guardado a otra fecha ---------- */
+let moveId = null;
+function openMove(id) {
+  const s = db.sessions.find(x => x.id === id);
+  if (!s) return;
+  moveId = id;
+  $('moveInfo').textContent = `${dayName(s.day)} · ${fmtLong(s.date)}`;
+  $('moveDate').value = s.date;
+  $('moveModal').classList.add('open');
+  $('moveDate').focus();
+}
+function moveSession() {
+  const s = db.sessions.find(x => x.id === moveId), to = $('moveDate').value;
+  if (!s) { closeModal(); toast('Ese entrenamiento ya no existe'); return; } // lo borraste desde otro dispositivo
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) { toast('Elegí una fecha'); return; }
+  if (to === s.date) { closeModal(); return; }
+  // Nunca pisamos otro entrenamiento: que decida la persona cuál se queda
+  if (db.sessions.some(x => x.day === s.day && x.date === to)) { toast(`Ya hay un entrenamiento de ${dayName(s.day)} ese día`); return; }
+  const drafts = readDrafts(), from = s.date;
+  if (drafts[draftId(s.day, to)]) { toast('Tenés datos sin guardar en ese día. Guardalos o descartalos primero'); return; }
+  // Si lo estabas corrigiendo sin guardar, ese borrador viaja con él
+  const mine = drafts[draftId(s.day, from)];
+  if (mine) { delete drafts[draftId(s.day, from)]; writeDrafts({ ...drafts, [draftId(s.day, to)]: mine }); }
+
+  // El id incluye la fecha: en la nube se crea el casillero nuevo y se borra el viejo
+  // en un solo envío, así nunca queda duplicado ni perdido a mitad de camino
+  db.sessions = db.sessions.map(x => x === s ? { ...s, id: `${s.day}_${to}`, date: to } : x);
+  save(); closeModal(); toast(`Movido al ${fmtShort(parseD(to))}`);
+
+  const wasOpen = current.view === 'day' && draft.day === s.day && draft.date === from;
+  const target = current.view === 'cal' ? `#/calendario/${to}` : wasOpen ? `#/dia/${s.day}/${to}` : location.hash;
+  if (wasOpen) draft.dirty = false; // ya viajó: que no se copie de nuevo en la fecha vieja
+  if (target !== location.hash) { location.hash = target; return; }
+  // Seguís en la misma pantalla: actualizamos las pistas, salvo que estés escribiendo
+  if (current.view === 'day' && !draft.dirty) buildDraft(draft.day, draft.date);
+  rerender(false);
+}
+
 function deleteSession(id) {
   const s = db.sessions.find(x => x.id === id);
   if (!confirm(`¿Borrar la sesión del ${fmtLong(s.date)}? No se puede deshacer.`)) return;
@@ -932,7 +971,8 @@ function renderDayDetail(date) {
   return head + ss.map(s => `
     <div class="det-session">
       <div class="det-top"><span class="chip">${esc(dayName(s.day))}</span>
-        <a class="btn btn-ghost btn-sm" href="#/dia/${s.day}/${s.date}">Editar</a></div>
+        <div class="det-acts"><button class="btn btn-ghost btn-sm" data-click='["openMove","${esc(s.id)}"]'>Mover</button>
+        <a class="btn btn-ghost btn-sm" href="#/dia/${s.day}/${s.date}">Editar</a></div></div>
       ${s.entries.filter(e => e.sets.length).map(e => `
         <div class="det-ex">
           <b>${esc(exName(e))}</b>
@@ -1223,7 +1263,7 @@ const ACTIONS = {
   pickCover: id => { coverFor = coverFor === id ? null : id; paintDays(); },
   setCover: (id, k) => { dayDraft(id).cover = k; coverFor = null; paintDays(); },
   openDays, addDay, hideDay, showDay, moveDay, saveDays, closeModal,
-  goDate, discardDraft, logout, useGuest, openModal, saveSession, deleteSession, copyWeights, setVal, setBar,
+  openMove, moveSession, goDate, discardDraft, logout, useGuest, openModal, saveSession, deleteSession, copyWeights, setVal, setBar,
   setMode, setTrack, addSet, removeSet, moveEx, removeEx,
 };
 ['click', 'input', 'change'].forEach(type => document.addEventListener(type, ev => {

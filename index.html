@@ -240,7 +240,7 @@ td a{color:var(--ink)}
 .modal-box h2{font-family:var(--font-display);font-size:var(--fs-xl);text-transform:uppercase;margin-bottom:var(--s3)}
 .form-row{display:grid;gap:var(--s2);margin-bottom:var(--s3)}
 .form-row label{font-size:var(--fs-xs);color:var(--ink-soft);text-transform:uppercase;letter-spacing:2px}
-.form-row input[type=text]{background:rgba(0,0,0,.25);border:1px solid var(--glass-line);border-radius:var(--r-sm);padding:var(--s3)}
+.form-row input[type=text],.form-row input[type=date]{background:rgba(0,0,0,.25);border:1px solid var(--glass-line);border-radius:var(--r-sm);padding:var(--s3);color-scheme:dark}
 .equip-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s2)}
 .equip{border:2px solid transparent;border-radius:var(--r-sm);background:rgba(0,0,0,.2);padding:var(--s1);text-align:center;font-size:var(--fs-xs);font-weight:600;transition:var(--t)}
 .equip:hover{border-color:var(--glass-line)}
@@ -254,6 +254,7 @@ td a{color:var(--ink)}
 .day-cover{padding:0;border:2px solid transparent;border-radius:var(--r-sm);overflow:hidden;background:none;transition:var(--t)}
 .day-cover svg{display:block}
 .day-cover:hover,.day-cover[aria-expanded=true]{border-color:var(--accent-hi)}
+.det-acts{display:flex;gap:var(--s2)}
 .day-acts{display:flex;gap:var(--s1)}
 .cover-grid{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,1fr);gap:var(--s2)}
 .off-list{display:flex;flex-wrap:wrap;gap:var(--s2)}
@@ -364,9 +365,25 @@ footer{color:var(--ink-soft);font-size:var(--fs-xs);text-align:center;padding:va
   </div>
 </div>
 
+<!-- Modal para mover un entrenamiento de fecha -->
+<div class="modal" id="moveModal" role="dialog" aria-modal="true" aria-labelledby="moveTitle">
+  <div class="modal-box glass" style="width:min(440px,100%)">
+    <h2 id="moveTitle">Mover entrenamiento</h2>
+    <p id="moveInfo" style="margin-bottom:16px"></p>
+    <div class="form-row">
+      <label for="moveDate">¿Qué día lo hiciste?</label>
+      <input type="date" id="moveDate">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" data-click='["closeModal"]'>Cancelar</button>
+      <button class="btn btn-primary" data-click='["moveSession"]'>Mover</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 <!-- Inicio de sesión y nube (archivo aparte porque Firebase usa "módulos") -->
 <script type="module" src="cloud.js?v=4"></script>
 </body>
