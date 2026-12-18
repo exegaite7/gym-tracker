@@ -327,8 +327,10 @@ setTimeout(() => {
 const parseD = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const fmtISO = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const today = () => fmtISO(new Date());
-function weekStart(d) { // lunes de esa semana
-  const x = new Date(d); const dow = (x.getDay() + 6) % 7; x.setDate(x.getDate() - dow); return x;
+function weekStart(d) { // lunes de esa semana, a las 00:00
+  // Sin poner la hora en cero, "lunes" sería lunes a la hora actual (ej: 13:00), y un
+  // entrenamiento del lunes (guardado como 00:00) parecería de la semana anterior
+  const x = new Date(d); x.setHours(0, 0, 0, 0); const dow = (x.getDay() + 6) % 7; x.setDate(x.getDate() - dow); return x;
 }
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const fmtShort = d => d.toLocaleDateString('es-AR', { day: 'numeric', month: 'short' });
@@ -417,7 +419,7 @@ function renderHome() {
         <div class="bar"><span style="width:${pct}%"></span></div>
         <div class="mini-grid">
           <div><small>Rutinas</small><b>${doneTypes}/${days.length}</b></div>
-          <div><small>Días</small><b>${inWeek.length}</b></div>
+          <div><small>Días</small><b>${new Set(inWeek.map(s => s.date)).size}</b></div>
           <div><small>Series</small><b>${sets}</b></div>
           <div><small>Volumen</small><b>${Math.round(vol).toLocaleString('es-AR')} kg</b></div>
         </div>
