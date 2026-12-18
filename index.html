@@ -217,7 +217,7 @@ th{color:var(--ink-soft);font-weight:500;font-size:var(--fs-xs);text-transform:u
 .cal-detail{padding:var(--s4);position:sticky;top:var(--s3)}
 .det-title{font-size:var(--fs-lg);text-transform:capitalize;margin-bottom:var(--s3)}
 .det-session{display:grid;gap:var(--s2);margin-bottom:var(--s4)}
-.det-top{display:flex;justify-content:space-between;align-items:center}
+.det-top{display:flex;flex-wrap:wrap;gap:var(--s2);justify-content:space-between;align-items:center}
 .det-ex{padding:var(--s2) 0;border-bottom:1px solid var(--glass-line)}
 .det-ex b{display:block;font-size:var(--fs-md)}
 .det-ex small{color:var(--ink-soft);font-size:var(--fs-sm)}
@@ -254,7 +254,7 @@ td a{color:var(--ink)}
 .day-cover{padding:0;border:2px solid transparent;border-radius:var(--r-sm);overflow:hidden;background:none;transition:var(--t)}
 .day-cover svg{display:block}
 .day-cover:hover,.day-cover[aria-expanded=true]{border-color:var(--accent-hi)}
-.det-acts{display:flex;gap:var(--s2)}
+.det-acts{display:flex;flex-wrap:wrap;gap:var(--s2)}
 .day-acts{display:flex;gap:var(--s1)}
 .cover-grid{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,1fr);gap:var(--s2)}
 .off-list{display:flex;flex-wrap:wrap;gap:var(--s2)}
@@ -371,19 +371,19 @@ footer{color:var(--ink-soft);font-size:var(--fs-xs);text-align:center;padding:va
     <h2 id="moveTitle">Mover entrenamiento</h2>
     <p id="moveInfo" style="margin-bottom:16px"></p>
     <div class="form-row">
-      <label for="moveDate">¿Qué día lo hiciste?</label>
+      <label for="moveDate" id="moveLabel">¿Qué día lo hiciste?</label>
       <input type="date" id="moveDate">
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" data-click='["closeModal"]'>Cancelar</button>
-      <button class="btn btn-primary" data-click='["moveSession"]'>Mover</button>
+      <button class="btn btn-primary" id="moveOk" data-click='["moveSession"]'>Mover</button>
     </div>
   </div>
 </div>
 
 <div class="toast" id="toast"></div>
 
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 <!-- Inicio de sesión y nube (archivo aparte porque Firebase usa "módulos") -->
 <script type="module" src="cloud.js?v=4"></script>
 </body>

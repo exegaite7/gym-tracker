@@ -655,9 +655,10 @@ function renderDay(day) {
     return `${label}<div class="glass h-item">
       <div><b style="text-transform:capitalize">${fmtLong(s.date)}</b>
       <small>${s.entries.filter(e => e.sets.length).length} ejercicios · ${Math.round(sessionVolume(s)).toLocaleString('es-AR')} kg de volumen${sessionMins(s) ? ` · ${fmtMins(sessionMins(s))} de cardio` : ''}</small></div>
-      <div style="display:flex;gap:8px">
+      <div class="det-acts">
         <a class="btn btn-ghost btn-sm" href="#/dia/${day}/${s.date}">Ver / editar</a>
-        <button class="btn btn-ghost btn-sm" data-click='["openMove","${esc(s.id)}"]'>Mover</button>
+        <button class="btn btn-ghost btn-sm" data-click='["openMove","${esc(s.id)}","copy"]'>Copiar</button>
+        <button class="btn btn-ghost btn-sm" data-click='["openMove","${esc(s.id)}","move"]'>Mover</button>
         <button class="icon-btn danger" data-click='["deleteSession","${esc(s.id)}"]' aria-label="Borrar sesión">×</button>
       </div></div>`;
   }).join('');
@@ -864,14 +865,19 @@ function saveSession() {
   dropDraft(draft.day, draft.date);
   toast('¡Entrenamiento guardado! 💪'); rerender(false);
 }
-/* ---------- Mover un entrenamiento guardado a otra fecha ---------- */
-let moveId = null;
-function openMove(id) {
+/* ---------- Mover o copiar un entrenamiento guardado a otra fecha ----------
+   Las dos cosas usan la misma ventana; moveMode dice cuál elegiste. */
+let moveId = null, moveMode = 'move';
+function openMove(id, mode) {
   const s = db.sessions.find(x => x.id === id);
   if (!s) return;
-  moveId = id;
+  const copy = mode === 'copy';
+  moveId = id; moveMode = mode;
+  $('moveTitle').textContent = copy ? 'Copiar entrenamiento' : 'Mover entrenamiento';
+  $('moveLabel').textContent = copy ? '¿A qué día lo copiás?' : '¿Qué día lo hiciste?';
+  $('moveOk').textContent = copy ? 'Copiar' : 'Mover';
   $('moveInfo').textContent = `${dayName(s.day)} · ${fmtLong(s.date)}`;
-  $('moveDate').value = s.date;
+  $('moveDate').value = copy ? today() : s.date; // lo más común es copiar algo viejo a hoy
   $('moveModal').classList.add('open');
   $('moveDate').focus();
 }
@@ -879,11 +885,23 @@ function moveSession() {
   const s = db.sessions.find(x => x.id === moveId), to = $('moveDate').value;
   if (!s) { closeModal(); toast('Ese entrenamiento ya no existe'); return; } // lo borraste desde otro dispositivo
   if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) { toast('Elegí una fecha'); return; }
-  if (to === s.date) { closeModal(); return; }
+  const copy = moveMode === 'copy';
+  if (to === s.date) { if (copy) toast('Elegí un día distinto al original'); else closeModal(); return; }
   // Nunca pisamos otro entrenamiento: que decida la persona cuál se queda
   if (db.sessions.some(x => x.day === s.day && x.date === to)) { toast(`Ya hay un entrenamiento de ${dayName(s.day)} ese día`); return; }
   const drafts = readDrafts(), from = s.date;
   if (drafts[draftId(s.day, to)]) { toast('Tenés datos sin guardar en ese día. Guardalos o descartalos primero'); return; }
+  if (copy) {
+    // structuredClone hace una copia de verdad: si después cambiás un peso en el
+    // día nuevo, el original no se entera
+    db.sessions.push({ id: `${s.day}_${to}`, day: s.day, date: to, entries: structuredClone(s.entries) });
+    save(); closeModal(); toast(`Copiado al ${fmtShort(parseD(to))}. Ajustá lo que haya cambiado`);
+    // Abrimos el día nuevo para que lo puedas retocar
+    const target = `#/dia/${s.day}/${to}`;
+    if (location.hash !== target) location.hash = target;
+    else { buildDraft(s.day, to); rerender(); }
+    return;
+  }
   // Si lo estabas corrigiendo sin guardar, ese borrador viaja con él
   const mine = drafts[draftId(s.day, from)];
   if (mine) { delete drafts[draftId(s.day, from)]; writeDrafts({ ...drafts, [draftId(s.day, to)]: mine }); }
@@ -971,7 +989,8 @@ function renderDayDetail(date) {
   return head + ss.map(s => `
     <div class="det-session">
       <div class="det-top"><span class="chip">${esc(dayName(s.day))}</span>
-        <div class="det-acts"><button class="btn btn-ghost btn-sm" data-click='["openMove","${esc(s.id)}"]'>Mover</button>
+        <div class="det-acts"><button class="btn btn-ghost btn-sm" data-click='["openMove","${esc(s.id)}","copy"]'>Copiar</button>
+        <button class="btn btn-ghost btn-sm" data-click='["openMove","${esc(s.id)}","move"]'>Mover</button>
         <a class="btn btn-ghost btn-sm" href="#/dia/${s.day}/${s.date}">Editar</a></div></div>
       ${s.entries.filter(e => e.sets.length).map(e => `
         <div class="det-ex">
