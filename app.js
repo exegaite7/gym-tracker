@@ -162,13 +162,65 @@ const DEFAULT_DAYS = [
 const uid = () => Math.random().toString(36).slice(2, 10);
 const ex = (name, equip, mode = 'total') => ({ id: uid(), name, equip, mode });
 
-const DEFAULT_ROUTINES = {
-  pecho: [ex('Press banca plano', 'barra'), ex('Press inclinado', 'mancuerna', 'lado'), ex('Chest press', 'maquina'), ex('Cruce de poleas', 'polea'), ex('Fondos', 'corporal')],
-  espalda: [ex('Dominadas', 'corporal'), ex('Jalón al pecho', 'polea'), ex('Remo con barra', 'barra'), ex('Remo con mancuerna', 'mancuerna', 'lado')],
-  piernas: [ex('Sentadilla en Smith', 'smith', 'lado'), ex('Prensa 45°', 'prensa', 'lado'), ex('Extensión de cuádriceps', 'maquina'), ex('Curl femoral', 'maquina')],
-  mix1: [ex('Press militar', 'barra'), ex('Elevaciones laterales', 'mancuerna', 'lado'), ex('Curl de bíceps', 'mancuerna', 'lado'), ex('Tríceps en polea', 'polea')],
-  mix2: [ex('Kettlebell swing', 'kettlebell'), ex('Abdominales en polea', 'polea'), ex('Cinta', 'cardio')],
+// Rutina inicial: con esto arranca cada cuenta nueva, y después cada persona la cambia.
+// Son solo los ejercicios: sin pesos, repeticiones ni series.
+// [nombre, equipo, 'lado' si se anota por lado, peso de la barra]
+const START = {
+  pecho: [
+    ['Press banca plano', 'barra', 'lado', '20'],
+    ['Press inclinado', 'mancuerna', 'lado'],
+    ['Mariposa', 'maquina'],
+    ['Press militar (Hombro)', 'maquina', 'lado'],
+    ['Vuelos laterales', 'mancuerna', 'lado'],
+    ['Tricep Pushdown (Agarre de barra)', 'polea'],
+    ['Tricep Long Head', 'polea'],
+  ],
+  espalda: [
+    ['Jalón al pecho', 'polea'],
+    ['Máquina de palanca / jalón dorsal', 'maquina', 'lado'],
+    ['Remo', 'polea'],
+    ['Unilaterales', 'maquina'],
+    ['Pull Face', 'polea'],
+    ['Martillo', 'mancuerna', 'lado'],
+    ['Spider Curl', 'barra'],
+  ],
+  piernas: [
+    ['Aductores', 'maquina'],
+    ['Gemelos', 'maquina'],
+    ['Sentadilla en Hack', 'maquina'],
+    ['Prensa', 'prensa'],
+    ['Camilla De Cuádriceps', 'maquina'],
+    ['Camilla De Izquios Acostado', 'maquina'],
+    ['Camilla De Izquios Sentado', 'maquina'],
+  ],
+  mix1: [
+    ['Press Inclinado', 'barra', 'lado', '15'],
+    ['Remo Con Agarre Abierto', 'polea'],
+    ['Jalón Al Pecho (Agarre Cerrado)', 'polea'],
+    ['Apertura', 'polea'],
+    ['Vuelos Laterales Sentado', 'mancuerna', 'lado'],
+    ['Tricep Con Barra W', 'barra'],
+    ['Bicep Sentado', 'mancuerna', 'lado'],
+  ],
+  mix2: [
+    ['Kettlebell swing', 'kettlebell'],
+    ['Abdominales en polea', 'polea'],
+    ['Cinta', 'cardio'],
+  ],
 };
+// El id es fijo (pecho-1, pecho-2...) y no al azar: así es el mismo en todos tus dispositivos
+const DEFAULT_ROUTINES = Object.fromEntries(Object.entries(START).map(([day, rows]) => [day,
+  rows.map(([name, equip, mode = 'total', bar], i) => ({ id: `${day}-${i + 1}`, name, equip, mode, ...(bar && { bar }) }))]));
+
+// Los ejercicios de ejemplo que traía antes la página. Solo sirven para reconocer las
+// rutinas que nadie tocó y pasarlas a la inicial nueva.
+const OLD_START = {
+  pecho: 'Press banca plano|barra|total,Press inclinado|mancuerna|lado,Chest press|maquina|total,Cruce de poleas|polea|total,Fondos|corporal|total',
+  espalda: 'Dominadas|corporal|total,Jalón al pecho|polea|total,Remo con barra|barra|total,Remo con mancuerna|mancuerna|lado',
+  piernas: 'Sentadilla en Smith|smith|lado,Prensa 45°|prensa|lado,Extensión de cuádriceps|maquina|total,Curl femoral|maquina|total',
+  mix1: 'Press militar|barra|total,Elevaciones laterales|mancuerna|lado,Curl de bíceps|mancuerna|lado,Tríceps en polea|polea|total',
+};
+const untouched = (day, list) => OLD_START[day] === list.map(e => `${e.name}|${e.equip}|${e.mode}`).join() && !list.some(e => Number(e.bar));
 
 const KEY = 'ironlog-v1';           // datos "sin cuenta" (invitado)
 const MODE_KEY = 'ironlog-mode';     // recuerda si elegiste "usar sin cuenta"
@@ -194,7 +246,8 @@ const okEntry = e => ({ exId: e.exId, name: okText(e.name), equip: okEquip(e.equ
     ? { t: okNum(s.t), u: s.u === 'h' ? 'h' : 'min', inc: okNum(s.inc), vel: okNum(s.vel) }
     : { w: okNum(s.w), r: okNum(s.r) }) });
 
-function normalize(d) {
+// upgrade = cambiar las rutinas de ejemplo viejas (sin tocar y sin entrenamientos) por la inicial
+function normalize(d, upgrade = true) {
   const out = { days: [], routines: {}, sessions: [] };
   // Cuentas de antes de esta función no tienen "days": usan las 5 de siempre
   const days = list(d?.days).filter(x => okId(x.id));
@@ -212,6 +265,11 @@ function normalize(d) {
   out.sessions = list(d?.sessions)
     .filter(s => okId(s.id) && out.days.some(x => x.id === s.day) && /^\d{4}-\d{2}-\d{2}$/.test(s.date))
     .map(s => ({ id: s.id, day: s.day, date: s.date, entries: list(s.entries).filter(e => okId(e.exId)).map(okEntry) }));
+  if (upgrade) Object.keys(OLD_START).forEach(day => {
+    if (out.routines[day] && untouched(day, out.routines[day]) && !out.sessions.some(s => s.day === day)) {
+      out.routines[day] = structuredClone(DEFAULT_ROUTINES[day]);
+    }
+  });
   return out;
 }
 function load(key = KEY) {
@@ -287,7 +345,9 @@ window.app = {
     auth = { status: 'in', user, sync, error: '' };
     if (!changed) { paintAuth(); return; } // es el eco de nuestro propio guardado
     db = next;
-    base = photo(db);
+    // La foto es de lo que hay DE VERDAD en la nube (sin el cambio de rutina inicial):
+    // así, la próxima vez que guardes algo, la rutina nueva también se sube
+    base = photo(normalize(data, false));
     if (first) {
       localStorage.removeItem(MODE_KEY);
       localStorage.removeItem(KEY + '-' + user.uid); // copia que dejaba la versión anterior
