@@ -3,9 +3,9 @@
 //
 // Por qué está en un archivo aparte:
 //  - Firebase se carga como "módulo" (import ... from ...).
-//  - El resto de la página es un script común con onclick="..." en el HTML.
+//  - app.js es un script común.
 //  Separarlos evita mezclar los dos estilos. Se comunican así:
-//    index.html  → expone window.app   (datos y pantalla)
+//    app.js      → expone window.app   (datos y pantalla)
 //    cloud.js    → expone window.cloud (login, logout, guardar)
 //
 // Cómo se guardan los datos en Firestore:
@@ -22,7 +22,9 @@ import { firebaseConfig } from './firebase-config.js';
 const app = window.app;
 
 // Si todavía no pegaste tu configuración, seguimos en modo local.
-if (!firebaseConfig.apiKey || firebaseConfig.apiKey === 'PEGAR_ACA') {
+if (!app) {
+  // app.js se detuvo (por ejemplo, porque nos abrieron dentro de otra página)
+} else if (!firebaseConfig.apiKey || firebaseConfig.apiKey === 'PEGAR_ACA') {
   app.setAuth({ status: 'off' });
 } else {
   start().catch(err => {

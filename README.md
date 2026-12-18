@@ -13,7 +13,7 @@ Página para anotar tus entrenamientos del gimnasio, organizados por rutina:
 
 ## Cómo usarla
 
-Abrí `index.html` en el navegador. No necesita instalar nada.
+Entrá a <https://exegaite7.github.io/gym-tracker/>. No necesita instalar nada.
 
 Sin cuenta, los datos se guardan solo en el navegador (localStorage).
 
@@ -36,7 +36,15 @@ Para guardar los datos en la nube se usa **Firebase** (gratis para uso personal)
 
 | Archivo | Qué hace |
 |---|---|
-| `index.html` | La página completa (diseño + lógica) |
+| `index.html` | Estructura y diseño de la página |
+| `app.js` | Lógica: datos, pantallas y botones |
 | `cloud.js` | Inicio de sesión y guardado en Firebase |
 | `firebase-config.js` | Datos de conexión a tu proyecto de Firebase |
 | `firestore.rules` | Reglas de seguridad: cada usuario solo ve lo suyo |
+
+## Seguridad
+
+- **Reglas de Firestore**: cada cuenta de Google lee y escribe solo su propio documento, y con la forma esperada.
+- **CSP** (en `index.html`): el navegador solo ejecuta código de esta página y de Google.
+- **Validación** (`normalize` en `app.js`): los datos guardados se revisan antes de mostrarse.
+- La `apiKey` de `firebase-config.js` es pública por diseño: identifica el proyecto, no da permisos.
