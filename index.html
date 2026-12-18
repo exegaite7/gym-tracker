@@ -111,11 +111,11 @@ section{padding:var(--s6) 0}
 .sec-head p{color:var(--ink-soft);font-size:var(--fs-sm)}
 
 /* ---------- Tarjetas de días (accesos directos) ---------- */
-.days{display:grid;grid-template-columns:repeat(5,1fr);gap:var(--s3)}
+.days{display:grid;grid-template-columns:repeat(var(--cols,5),1fr);gap:var(--s3)}
 .day-card{position:relative;overflow:hidden;text-decoration:none;color:var(--ink);padding:var(--s3);display:flex;flex-direction:column;gap:var(--s2);transition:var(--t);min-height:260px}
 .day-card:hover{transform:translateY(-6px);border-color:var(--accent-hi);box-shadow:0 16px 40px rgba(0,0,0,.35)}
 .day-card .num{font-family:var(--font-display);font-size:var(--fs-sm);color:var(--accent-hi)}
-.day-card h3{font-family:var(--font-display);font-size:32px;text-transform:uppercase;line-height:1}
+.day-card h3{font-family:var(--font-display);font-size:32px;text-transform:uppercase;line-height:1.15;overflow-wrap:anywhere}
 .day-card .ill{border-radius:var(--r-sm);overflow:hidden;margin-top:auto}
 .day-card small{color:var(--ink-soft);font-size:var(--fs-xs)}
 
@@ -246,6 +246,17 @@ td a{color:var(--ink)}
 .equip:hover{border-color:var(--glass-line)}
 .equip.on{border-color:var(--accent-hi)}
 .equip svg{display:block;border-radius:8px;margin-bottom:var(--s1)}
+.icon-btn:disabled{opacity:.3;pointer-events:none}
+/* Editor de rutinas */
+.day-rows{display:grid;gap:var(--s2);margin-bottom:var(--s3)}
+.day-row{display:grid;grid-template-columns:72px 1fr auto;align-items:center;gap:var(--s2)}
+.day-row input{width:100%;min-width:0;background:rgba(0,0,0,.25);border:1px solid var(--glass-line);border-radius:var(--r-sm);padding:var(--s3)}
+.day-cover{padding:0;border:2px solid transparent;border-radius:var(--r-sm);overflow:hidden;background:none;transition:var(--t)}
+.day-cover svg{display:block}
+.day-cover:hover,.day-cover[aria-expanded=true]{border-color:var(--accent-hi)}
+.day-acts{display:flex;gap:var(--s1)}
+.cover-grid{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,1fr);gap:var(--s2)}
+.off-list{display:flex;flex-wrap:wrap;gap:var(--s2)}
 .modal-actions{display:flex;justify-content:flex-end;gap:var(--s2);margin-top:var(--s4)}
 
 .toast{position:fixed;left:50%;bottom:var(--s5);transform:translate(-50%,120px);background:var(--card);color:var(--card-ink);padding:var(--s3) var(--s4);border-radius:999px;font-weight:600;font-size:var(--fs-sm);transition:transform .3s ease;z-index:30}
@@ -275,11 +286,14 @@ footer{color:var(--ink-soft);font-size:var(--fs-xs);text-align:center;padding:va
   .set-row.cardio .field:nth-child(3){grid-column:2}
   .set-row.cardio .field:nth-child(4){grid-column:3}
   .equip-grid{grid-template-columns:repeat(2,1fr)}
+  .cover-grid{grid-template-columns:repeat(3,1fr)}
   .mini-grid{grid-template-columns:1fr 1fr;row-gap:var(--s2)}
   .mini-grid div:nth-child(3){border:0;padding:0}
 }
 @media (max-width:420px){
   .wrap{padding:0 var(--s3)}
+  .day-row{grid-template-columns:56px 1fr}
+  .day-acts{grid-column:2;justify-content:flex-end}
   .days{grid-template-columns:1fr}
   .week-grid{grid-template-columns:repeat(2,1fr)}
   .set-row{grid-template-columns:20px 1fr 1fr 32px}
@@ -335,10 +349,25 @@ footer{color:var(--ink-soft);font-size:var(--fs-xs);text-align:center;padding:va
   </div>
 </div>
 
+<!-- Modal para editar las rutinas -->
+<div class="modal" id="daysModal" role="dialog" aria-modal="true" aria-labelledby="daysTitle">
+  <div class="modal-box glass">
+    <h2 id="daysTitle">Editar rutinas</h2>
+    <p class="tag" style="margin-bottom:16px">Cambiá nombres, orden y portada (tocando el dibujo). Los ejercicios se editan entrando en cada rutina.</p>
+    <div class="day-rows" id="daysList"></div>
+    <button class="btn btn-ghost btn-sm" data-click='["addDay"]' style="margin-bottom:24px">+ Agregar rutina</button>
+    <div class="form-row" id="daysOff"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" data-click='["closeModal"]'>Cancelar</button>
+      <button class="btn btn-primary" data-click='["saveDays"]'>Guardar rutinas</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 <!-- Inicio de sesión y nube (archivo aparte porque Firebase usa "módulos") -->
-<script type="module" src="cloud.js?v=3"></script>
+<script type="module" src="cloud.js?v=4"></script>
 </body>
 </html>

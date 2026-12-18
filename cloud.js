@@ -10,6 +10,7 @@
 //
 // Cómo se guardan los datos en Firestore:
 //    users/<id del usuario> → {
+//      days:       [ {id, name, cover, off}, ... ]   ← tus rutinas, en orden
 //      routines:   { pecho: [...], espalda: [...], ... },
 //      sessionMap: { "pecho_2026-12-18": {...}, "piernas_2026-12-19": {...} }
 //    }
@@ -97,9 +98,10 @@ async function start() {
     },
 
     // Sube solo lo que cambió: { routines: {pecho: [...]}, upsert: [sesiones], remove: [ids] }
-    push({ routines, upsert, remove }) {
+    push({ days, routines, upsert, remove }) {
       if (!ref) return;
       const args = [];
+      if (days) args.push('days', days);
       // FieldPath apunta a UN casillero: "dentro de sessionMap, el que se llama X"
       Object.entries(routines).forEach(([day, list]) => args.push(new FieldPath('routines', day), list));
       upsert.forEach(s => args.push(new FieldPath('sessionMap', s.id), s));
@@ -116,7 +118,7 @@ async function start() {
   // Primera vez con cuenta: subimos lo que había anotado sin cuenta en este navegador
   async function createAccount() {
     const g = app.guestData();
-    await setDoc(ref, { routines: g.routines, sessionMap: toMap(g.sessions), updatedAt: serverTimestamp() });
+    await setDoc(ref, { days: g.days, routines: g.routines, sessionMap: toMap(g.sessions), updatedAt: serverTimestamp() });
     app.toast('¡Cuenta creada! Subimos tus datos de este navegador.');
   }
 
@@ -160,7 +162,7 @@ async function start() {
       if (Array.isArray(d.sessions)) { if (!fromCache) prepare(convertOldFormat); return; }
       clearTimeout(slow);
       const sessions = Object.entries(d.sessionMap || {}).map(([id, s]) => ({ ...s, id }));
-      app.cloudData(who, { routines: d.routines, sessions }, hasPendingWrites ? 'saving' : 'ok');
+      app.cloudData(who, { days: d.days, routines: d.routines, sessions }, hasPendingWrites ? 'saving' : 'ok');
     }, e => { clearTimeout(slow); fail(e); });
     stop = () => { clearTimeout(slow); unsub(); };
   });

@@ -143,13 +143,16 @@ const EQUIP = {
 /* =========================================================
    3) DATOS
    Estructura:
-   - routines: { pecho: [ {id, name, equip, mode} ], ... }
+   - days:     [ {id, name, cover, off} ] → tus rutinas, en orden. off = la quitaste
+               (queda oculta, para no perder su historial y poder recuperarla)
+   - routines: { pecho: [ {id, name, equip, mode} ], ... } → ejercicios de cada una
    - sessions: [ {id, day, date:'2026-11-24', entries:[ {exId, name, equip, mode, sets:[{w, r}]} ]} ]
    Guardamos el nombre/equipo también dentro de cada sesión:
    así, si después borrás el ejercicio de la rutina, tu
    historial no se rompe.
    ========================================================= */
-const DAYS = [
+// Con estas arranca cada persona; después cada una las cambia a gusto
+const DEFAULT_DAYS = [
   { id: 'pecho', name: 'Pecho' },
   { id: 'espalda', name: 'Espalda' },
   { id: 'piernas', name: 'Piernas' },
@@ -180,6 +183,7 @@ const okText = v => String(v ?? '').slice(0, 60) || 'Sin nombre';
 const okEquip = v => Object.hasOwn(EQUIP, v) ? v : 'maquina';
 const okMode = v => v === 'lado' ? 'lado' : 'total';
 const okTrack = v => v === 'tiempo' || v === 'series' ? v : undefined;
+const okDay = d => ({ id: d.id, name: okText(d.name).slice(0, 24), cover: Object.hasOwn(EQUIP, d.cover) ? d.cover : undefined, off: d.off === true || undefined });
 const list = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [];
 
 const okExercise = r => ({ id: r.id, name: okText(r.name), equip: okEquip(r.equip), mode: okMode(r.mode),
@@ -191,13 +195,22 @@ const okEntry = e => ({ exId: e.exId, name: okText(e.name), equip: okEquip(e.equ
     : { w: okNum(s.w), r: okNum(s.r) }) });
 
 function normalize(d) {
-  const out = { routines: {}, sessions: [] };
-  DAYS.forEach(x => {
+  const out = { days: [], routines: {}, sessions: [] };
+  // Cuentas de antes de esta función no tienen "days": usan las 5 de siempre
+  const days = list(d?.days).filter(x => okId(x.id));
+  const seen = new Set();
+  out.days = (days.length ? days : DEFAULT_DAYS).map(okDay).filter(x => !seen.has(x.id) && seen.add(x.id));
+  // Ejercicios cuya rutina no está en la lista (ej: dos dispositivos editaron a la vez):
+  // la mostramos entre las quitadas en vez de perderla
+  Object.keys(d?.routines || {}).filter(id => okId(id) && !seen.has(id)).forEach(id =>
+    out.days.push({ id, name: DEFAULT_DAYS.find(x => x.id === id)?.name ?? 'Rutina recuperada', off: true }));
+  if (out.days.every(x => x.off)) out.days[0].off = undefined; // siempre queda al menos una
+  out.days.forEach(x => {
     const r = d?.routines?.[x.id];
-    out.routines[x.id] = Array.isArray(r) ? list(r).filter(e => okId(e.id)).map(okExercise) : structuredClone(DEFAULT_ROUTINES[x.id]);
+    out.routines[x.id] = Array.isArray(r) ? list(r).filter(e => okId(e.id)).map(okExercise) : structuredClone(DEFAULT_ROUTINES[x.id] ?? []);
   });
   out.sessions = list(d?.sessions)
-    .filter(s => okId(s.id) && DAYS.some(x => x.id === s.day) && /^\d{4}-\d{2}-\d{2}$/.test(s.date))
+    .filter(s => okId(s.id) && out.days.some(x => x.id === s.day) && /^\d{4}-\d{2}-\d{2}$/.test(s.date))
     .map(s => ({ id: s.id, day: s.day, date: s.date, entries: list(s.entries).filter(e => okId(e.exId)).map(okEntry) }));
   return out;
 }
@@ -206,7 +219,7 @@ function load(key = KEY) {
     const d = JSON.parse(localStorage.getItem(key));
     if (d && d.routines && d.sessions) return normalize(d);
   } catch (e) { /* si el JSON está roto, arrancamos de cero */ }
-  return { routines: structuredClone(DEFAULT_ROUTINES), sessions: [] };
+  return normalize({});
 }
 let db = load();
 
@@ -223,9 +236,10 @@ function save() {
    Comparando tus datos contra esa foto sabemos qué entrenamiento tocaste,
    y subimos únicamente ese. Lo demás ni se menciona: por eso no puede pisar
    lo que anotaste en otro dispositivo. */
-let base = { routines: {}, sessions: {} };
+let base = { days: '', routines: {}, sessions: {} };
 function photo(data) {
   return {
+    days: JSON.stringify(data.days),
     routines: Object.fromEntries(Object.entries(data.routines).map(([day, list]) => [day, JSON.stringify(list)])),
     sessions: Object.fromEntries(data.sessions.map(s => [s.id, JSON.stringify(s)])),
   };
@@ -233,6 +247,7 @@ function photo(data) {
 function diffFromCloud() {
   const now = photo(db);
   const changes = {
+    days: now.days !== base.days ? db.days : undefined,
     routines: Object.fromEntries(Object.entries(db.routines).filter(([day]) => now.routines[day] !== base.routines[day])),
     upsert: db.sessions.filter(s => now.sessions[s.id] !== base.sessions[s.id]),
     remove: Object.keys(base.sessions).filter(id => !(id in now.sessions)),
@@ -245,7 +260,7 @@ function diffFromCloud() {
 const stable = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x)
   ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a < b ? -1 : 1)) : x);
 const sameData = (a, b) => {
-  const f = d => stable({ r: d.routines, s: [...d.sessions].sort((x, y) => x.id < y.id ? -1 : 1) });
+  const f = d => stable({ d: d.days, r: d.routines, s: [...d.sessions].sort((x, y) => x.id < y.id ? -1 : 1) });
   return f(a) === f(b);
 };
 
@@ -351,7 +366,10 @@ function setsText(e) {
 }
 // Nombre actual del ejercicio: si lo renombraste, el historial también muestra el nuevo
 const exName = e => Object.values(db.routines).flat().find(r => r.id === e.exId)?.name ?? e.name;
-const dayName = id => DAYS.find(d => d.id === id)?.name ?? id;
+// Las rutinas visibles (sin las que quitaste)
+const activeDays = () => db.days.filter(d => !d.off);
+// Ojo: el nombre lo escribe cada persona → en HTML va siempre con esc()
+const dayName = id => db.days.find(d => d.id === id)?.name ?? id;
 
 // Escapamos texto del usuario antes de meterlo en HTML (evita que un "<" rompa la página)
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -372,8 +390,11 @@ function renderHome() {
   const inWeek = db.sessions.filter(s => { const d = parseD(s.date); return d >= ws && d <= we; });
   const sets = inWeek.reduce((a, s) => a + s.entries.reduce((b, e) => b + e.sets.length, 0), 0);
   const vol = inWeek.reduce((a, s) => a + sessionVolume(s), 0);
-  const doneTypes = new Set(inWeek.map(s => s.day)).size;
-  const pct = Math.round(doneTypes / DAYS.length * 100);
+  const days = activeDays();
+  const doneTypes = days.filter(d => inWeek.some(s => s.day === d.id)).length;
+  const pct = Math.round(doneTypes / days.length * 100);
+  // Columnas según cuántas rutinas haya, para que no quede una sola abajo
+  const cols = days.length <= 5 ? Math.max(days.length, 3) : days.length === 6 ? 3 : days.length <= 8 ? 4 : 5;
   const last = [...db.sessions].sort((a, b) => b.date.localeCompare(a.date))[0];
 
   return `
@@ -381,7 +402,7 @@ function renderHome() {
     <div class="eyebrow">Registro de pesos · semana del ${fmtShort(ws)}</div>
     <h1>Más fuerte<br>cada semana</h1>
     <p>Elegí el día de tu rutina, anotá cada serie y mirá cómo sube el peso semana a semana.</p>
-    <a class="btn btn-primary" href="#/dia/${nextDay()}">Empezar entrenamiento de ${dayName(nextDay())} ↗</a>
+    <a class="btn btn-primary" href="#/dia/${nextDay()}">Empezar entrenamiento de ${esc(dayName(nextDay()))} ↗</a>
 
     <div class="stats">
       <div class="glass stat">
@@ -392,7 +413,7 @@ function renderHome() {
         <div class="progress-head"><span>Progreso de esta semana</span><strong>${pct}%</strong></div>
         <div class="bar"><span style="width:${pct}%"></span></div>
         <div class="mini-grid">
-          <div><small>Rutinas</small><b>${doneTypes}/${DAYS.length}</b></div>
+          <div><small>Rutinas</small><b>${doneTypes}/${days.length}</b></div>
           <div><small>Días</small><b>${inWeek.length}</b></div>
           <div><small>Series</small><b>${sets}</b></div>
           <div><small>Volumen</small><b>${Math.round(vol).toLocaleString('es-AR')} kg</b></div>
@@ -400,7 +421,7 @@ function renderHome() {
       </div>
       <div class="glass stat">
         <div class="big">${last ? fmtShort(parseD(last.date)) : '—'}</div>
-        <small>${last ? 'Último: ' + dayName(last.day) : 'Todavía sin registros'}</small>
+        <small>${last ? 'Último: ' + esc(dayName(last.day)) : 'Todavía sin registros'}</small>
       </div>
     </div>
   </header>
@@ -408,16 +429,17 @@ function renderHome() {
   <section id="rutinas">
     <div class="sec-head">
       <div><h2>Tus rutinas</h2><p>Accesos directos a cada día de entrenamiento.</p></div>
+      <button class="btn btn-ghost" data-click='["openDays"]'>✎ Editar rutinas</button>
     </div>
-    <div class="days">
-      ${DAYS.map((d, i) => {
-        const first = db.routines[d.id][0];
+    <div class="days" style="--cols:${cols}">
+      ${days.map((d, i) => {
+        const n = db.routines[d.id].length;
         const lastS = db.sessions.filter(s => s.day === d.id).sort((a, b) => b.date.localeCompare(a.date))[0];
         return `<a class="glass day-card" href="#/dia/${d.id}">
-          <span class="num">0${i + 1}</span>
-          <h3>${d.name}</h3>
-          <small>${db.routines[d.id].length} ejercicios · ${lastS ? 'último ' + fmtShort(parseD(lastS.date)) : 'sin registros'}</small>
-          <div class="ill">${EQUIP[first?.equip || 'maquina'].svg()}</div>
+          <span class="num">${String(i + 1).padStart(2, '0')}</span>
+          <h3>${esc(d.name)}</h3>
+          <small>${n} ${n === 1 ? 'ejercicio' : 'ejercicios'} · ${lastS ? 'último ' + fmtShort(parseD(lastS.date)) : 'sin registros'}</small>
+          <div class="ill">${EQUIP[coverOf(d)].svg()}</div>
         </a>`;
       }).join('')}
     </div>
@@ -426,11 +448,14 @@ function renderHome() {
   <section id="semana">${renderWeek()}</section>`;
 }
 
+// Portada de la rutina: la que elegiste o, si no, la del primer ejercicio
+const coverOf = d => d.cover || db.routines[d.id]?.[0]?.equip || 'maquina';
+
 // Sugiere la próxima rutina: la primera que todavía no hiciste esta semana
 function nextDay() {
   const ws = weekStart(new Date());
   const done = new Set(db.sessions.filter(s => parseD(s.date) >= ws).map(s => s.day));
-  return (DAYS.find(d => !done.has(d.id)) || DAYS[0]).id;
+  return (activeDays().find(d => !done.has(d.id)) || activeDays()[0]).id;
 }
 
 function renderWeek() {
@@ -444,13 +469,13 @@ function renderWeek() {
     weekSessions.push(...ss);
     return `<div class="glass wd ${iso === t ? 'today' : ''}">
       <span class="dname">${n}</span><span class="dnum">${d.getDate()}</span>
-      ${ss.map(s => `<a class="chip" href="#/dia/${s.day}/${s.date}">${dayName(s.day)}</a>`).join('')}
+      ${ss.map(s => `<a class="chip" href="#/dia/${s.day}/${s.date}">${esc(dayName(s.day))}</a>`).join('')}
     </div>`;
   }).join('');
 
   // Tabla: cada ejercicio hecho en la semana con su mejor peso
   const rows = weekSessions.flatMap(s => s.entries.filter(e => e.sets.length).map(e => {
-    return `<tr><td>${fmtShort(parseD(s.date))}</td><td>${dayName(s.day)}</td><td>${esc(exName(e))}</td><td>${setsText(e)}</td><td><b>${bestText(e)}</b></td></tr>`;
+    return `<tr><td>${fmtShort(parseD(s.date))}</td><td>${esc(dayName(s.day))}</td><td>${esc(exName(e))}</td><td>${setsText(e)}</td><td><b>${bestText(e)}</b></td></tr>`;
   })).join('');
 
   return `
@@ -540,7 +565,7 @@ function copyWeights(i) {
 }
 
 function renderDay(day) {
-  const d = DAYS.find(x => x.id === day);
+  const d = db.days.find(x => x.id === day);
   const hist = db.sessions.filter(s => s.day === day).sort((a, b) => b.date.localeCompare(a.date));
 
   // Agrupamos el historial por semana
@@ -562,7 +587,7 @@ function renderDay(day) {
   <div class="day-hero">
     <div>
       <div class="eyebrow">Día de entrenamiento</div>
-      <h1>${d.name}</h1>
+      <h1>${esc(d.name)}</h1>
     </div>
     <div class="glass date-box">
       <label for="dateIn">¿Qué día lo hiciste?</label>
@@ -592,7 +617,7 @@ function renderDay(day) {
   </div>
 
   <section>
-    <div class="sec-head"><div><h2>Historial de ${d.name}</h2><p>Tus sesiones anteriores, agrupadas por semana.</p></div></div>
+    <div class="sec-head"><div><h2>Historial de ${esc(d.name)}</h2><p>Tus sesiones anteriores, agrupadas por semana.</p></div></div>
     <div class="history">${histHTML || '<div class="glass empty">Todavía no guardaste ninguna sesión de este día.</div>'}</div>
   </section>`;
 }
@@ -785,7 +810,7 @@ function renderCalendar(selDate) {
     const ss = db.sessions.filter(s => s.date === iso);
     cells += `<a href="#/calendario/${iso}" class="cal-day ${d.getMonth() !== month ? 'out' : ''} ${iso === t ? 'today' : ''} ${iso === selDate ? 'sel' : ''} ${ss.length ? 'has' : ''}">
       <span>${d.getDate()}</span>
-      ${ss.map(s => `<i class="dot">${dayName(s.day)}</i>`).join('')}
+      ${ss.map(s => `<i class="dot">${esc(dayName(s.day))}</i>`).join('')}
     </a>`;
   }
   const title = first.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
@@ -821,7 +846,7 @@ function renderDayDetail(date) {
   if (!ss.length) return head + `<div class="empty">Ese día no entrenaste.</div>`;
   return head + ss.map(s => `
     <div class="det-session">
-      <div class="det-top"><span class="chip">${dayName(s.day)}</span>
+      <div class="det-top"><span class="chip">${esc(dayName(s.day))}</span>
         <a class="btn btn-ghost btn-sm" href="#/dia/${s.day}/${s.date}">Editar</a></div>
       ${s.entries.filter(e => e.sets.length).map(e => `
         <div class="det-ex">
@@ -900,7 +925,7 @@ function openModal(i) {
   $('modal').querySelector('.modal-box').scrollTop = 0;
   $('exName').focus();
 }
-function closeModal() { $('modal').classList.remove('open'); }
+function closeModal() { document.querySelectorAll('.modal').forEach(m => m.classList.remove('open')); }
 function paintModal() {
   $('equipGrid').innerHTML = Object.entries(EQUIP).map(([k, v]) =>
     `<button type="button" class="equip ${k === modalEquip ? 'on' : ''}" aria-pressed="${k === modalEquip}" data-click='["pickEquip","${k}"]'>${v.svg()}${v.label}</button>`).join('');
@@ -936,6 +961,79 @@ $('saveEx').onclick = () => {
   save(); closeModal(); rerender(false); toast(modalId ? 'Cambios guardados' : `"${name}" agregado`);
 };
 
+/* ---------- Editor de rutinas ----------
+   Trabajamos sobre una COPIA (daysDraft): si tocás Cancelar, no cambió nada. */
+const MAX_DAYS = 12;   // visibles
+const MAX_TOTAL = 40;  // contando las quitadas
+let daysDraft = [], coverFor = null; // coverFor = id de la rutina a la que le elegís portada
+
+function openDays() {
+  daysDraft = structuredClone(db.days);
+  coverFor = null;
+  paintDays();
+  $('daysModal').classList.add('open');
+  $('daysModal').querySelector('.modal-box').scrollTop = 0;
+}
+function paintDays() {
+  const on = daysDraft.filter(d => !d.off), off = daysDraft.filter(d => d.off);
+  const covers = d => `<div class="cover-grid" role="group" aria-label="Elegir portada">
+    ${Object.entries(EQUIP).map(([k, v]) => `<button type="button" class="equip ${k === coverOf(d) ? 'on' : ''}" aria-pressed="${k === coverOf(d)}" data-click='["setCover","${d.id}","${k}"]'>${v.svg()}${v.label}</button>`).join('')}</div>`;
+  $('daysList').innerHTML = on.map((d, i) => `<div class="day-row">
+      <button type="button" class="day-cover" data-click='["pickCover","${d.id}"]' aria-expanded="${coverFor === d.id}" aria-label="Cambiar portada de ${esc(d.name)}" title="Cambiar portada">${EQUIP[coverOf(d)].svg()}</button>
+      <input type="text" id="day-${d.id}" value="${esc(d.name)}" maxlength="24" autocomplete="off" placeholder="Ej: Empuje" aria-label="Nombre de la rutina ${i + 1}" data-input='["typeDay","${d.id}"]'>
+      <div class="day-acts">
+        <button type="button" class="icon-btn" data-click='["moveDay","${d.id}",-1]' ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button>
+        <button type="button" class="icon-btn" data-click='["moveDay","${d.id}",1]' ${i === on.length - 1 ? 'disabled' : ''} aria-label="Bajar">↓</button>
+        <button type="button" class="icon-btn danger" data-click='["hideDay","${d.id}"]' aria-label="Quitar rutina">×</button>
+      </div>
+      ${coverFor === d.id ? covers(d) : ''}
+    </div>`).join('');
+  $('daysOff').innerHTML = off.length ? `<label>Quitadas (conservan ejercicios e historial)</label>
+    <div class="off-list">${off.map(d => `<button type="button" class="btn btn-ghost btn-sm" data-click='["showDay","${d.id}"]'>↺ ${esc(d.name)}</button>`).join('')}</div>` : '';
+}
+const dayDraft = id => daysDraft.find(d => d.id === id);
+const roomForDay = () => daysDraft.filter(d => !d.off).length < MAX_DAYS || (toast(`Podés tener hasta ${MAX_DAYS} rutinas`), false);
+
+function addDay() {
+  if (!roomForDay()) return;
+  if (daysDraft.length >= MAX_TOTAL) { toast('Llegaste al límite: recuperá una quitada y cambiale el nombre'); return; }
+  const id = 'r' + uid();
+  daysDraft.push({ id, name: '' });
+  coverFor = null;
+  paintDays();
+  $('day-' + id).focus();
+}
+function hideDay(id) {
+  if (daysDraft.filter(d => !d.off).length === 1) { toast('Tiene que quedar al menos una rutina'); return; }
+  // Si la acabás de crear y no se guardó, desaparece. Si ya existía, queda oculta.
+  if (db.days.some(d => d.id === id)) dayDraft(id).off = true;
+  else daysDraft = daysDraft.filter(d => d.id !== id);
+  paintDays();
+}
+function showDay(id) {
+  if (!roomForDay()) return;
+  const d = dayDraft(id);
+  delete d.off;
+  daysDraft = [...daysDraft.filter(x => x !== d), d]; // vuelve al final de la lista
+  paintDays();
+}
+function moveDay(id, dir) {
+  const on = daysDraft.filter(d => !d.off), i = on.findIndex(d => d.id === id), j = i + dir;
+  if (j < 0 || j >= on.length) return;
+  [on[i], on[j]] = [on[j], on[i]];
+  daysDraft = [...on, ...daysDraft.filter(d => d.off)];
+  paintDays();
+}
+function saveDays() {
+  daysDraft.forEach(d => { d.name = d.name.trim(); });
+  const empty = daysDraft.find(d => !d.name && !d.off);
+  if (empty) { toast('Ponele un nombre a cada rutina'); $('day-' + empty.id).focus(); return; }
+  db.days = daysDraft.map(d => okDay({ ...d, name: d.name || dayName(d.id) }));
+  // Una rutina nueva arranca sin ejercicios: los cargás entrando en ella
+  db.days.forEach(d => { db.routines[d.id] ??= []; });
+  save(); closeModal(); rerender(false); toast('Rutinas guardadas');
+}
+
 /* =========================================================
    6) RUTEO SIMPLE CON EL HASH DE LA URL
    #/                  → inicio
@@ -945,7 +1043,7 @@ $('saveEx').onclick = () => {
    ========================================================= */
 function route() {
   const [, page, day, date] = location.hash.split('/');
-  if (page === 'dia' && DAYS.some(d => d.id === day)) {
+  if (page === 'dia' && db.days.some(d => d.id === day)) {
     const dt = /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date : today();
     buildDraft(day, dt);
     return { view: 'day', day };
@@ -1008,8 +1106,8 @@ function rerender(scrollTop = true) {
   app.innerHTML = current.view === 'day' ? renderDay(current.day)
                 : current.view === 'cal' ? renderCalendar(current.sel)
                 : renderHome();
-  document.getElementById('navLinks').innerHTML = DAYS.map(d =>
-    `<a href="#/dia/${d.id}" class="${current.day === d.id ? 'on' : ''}">${d.name}</a>`).join('')
+  document.getElementById('navLinks').innerHTML = activeDays().map(d =>
+    `<a href="#/dia/${d.id}" class="${current.day === d.id ? 'on' : ''}">${esc(d.name)}</a>`).join('')
     + `<a href="#/calendario" class="${current.view === 'cal' ? 'on' : ''}">📅 Calendario</a>`;
   window.scrollTo(0, scrollTop ? 0 : y);
 }
@@ -1037,6 +1135,10 @@ const ACTIONS = {
   save: () => save(),
   copyAll: () => copyWeights(),
   login: () => window.cloud?.login(),
+  typeDay: (id, el) => { dayDraft(id).name = el.value; },
+  pickCover: id => { coverFor = coverFor === id ? null : id; paintDays(); },
+  setCover: (id, k) => { dayDraft(id).cover = k; coverFor = null; paintDays(); },
+  openDays, addDay, hideDay, showDay, moveDay, saveDays, closeModal,
   logout, useGuest, openModal, saveSession, deleteSession, copyWeights, setVal, setBar,
   setMode, setTrack, addSet, removeSet, moveEx, removeEx,
 };
