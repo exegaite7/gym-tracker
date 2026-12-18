@@ -222,6 +222,7 @@ const OLD_START = {
 };
 const untouched = (day, list) => OLD_START[day] === list.map(e => `${e.name}|${e.equip}|${e.mode}`).join() && !list.some(e => Number(e.bar));
 
+const VERSION = 11; // se ve al pie: sirve para saber si un dispositivo tiene la última versión
 const KEY = 'ironlog-v1';           // datos "sin cuenta" (invitado)
 const MODE_KEY = 'ironlog-mode';     // recuerda si elegiste "usar sin cuenta"
 
@@ -696,6 +697,24 @@ function copyWeights(i) {
   rerender(false);
 }
 
+/* ---------- Volver a la rutina inicial ----------
+   Cambia solo la LISTA de ejercicios de este día. Los entrenamientos guardados no se tocan. */
+const sign = l => l.map(e => `${e.name}|${e.equip}`).join();
+// true = no hay nada para ofrecer (ya la tenés, o es una rutina que creaste vos)
+const isStart = day => !DEFAULT_ROUTINES[day] || sign(DEFAULT_ROUTINES[day]) === sign(db.routines[day]);
+function useStart() {
+  const { day, date } = draft;
+  if (!confirm(`¿Reemplazar los ejercicios de ${dayName(day)} por los de la rutina inicial? Tu historial se conserva.`)) return;
+  const mine = db.routines[day];
+  db.routines[day] = structuredClone(DEFAULT_ROUTINES[day]).map(n => {
+    // Si ya tenías ese ejercicio, conserva su id: así sigue unido a su historial
+    const same = mine.find(e => e.name === n.name && e.equip === n.equip);
+    return same ? { ...n, id: same.id } : n;
+  });
+  stashDraft(); // lo que hayas escrito en ejercicios que siguen estando no se pierde
+  save(); buildDraft(day, date); rerender(false); toast('Rutina inicial cargada');
+}
+
 function renderDay(day) {
   const d = db.days.find(x => x.id === day);
   const hist = db.sessions.filter(s => s.day === day).sort((a, b) => b.date.localeCompare(a.date));
@@ -732,7 +751,10 @@ function renderDay(day) {
 
   <div class="sec-head">
     <div><h2>Rutina</h2><p>Queda guardada sola: la próxima vez vas a encontrar estos mismos ejercicios.</p></div>
-    <button class="btn btn-ghost" data-click='["openModal",null]'>+ Agregar ejercicio</button>
+    <div class="det-acts">
+      ${isStart(day) ? '' : `<button class="btn btn-ghost" data-click='["useStart"]'>↺ Usar rutina inicial</button>`}
+      <button class="btn btn-ghost" data-click='["openModal",null]'>+ Agregar ejercicio</button>
+    </div>
   </div>
 
   ${draft.restored ? `<div class="glass banner">
@@ -1285,8 +1307,8 @@ function paintAuth() {
     box.innerHTML = `<span class="sync" title="${esc(auth.error || 'Firebase no configurado')}">Modo local</span>`;
   } else box.innerHTML = '';
   document.getElementById('footer').textContent = auth.status === 'in'
-    ? 'Tus datos se guardan en tu cuenta (y una copia en este navegador). · IRONLOG'
-    : 'Tus datos se guardan solo en este navegador. · IRONLOG';
+    ? 'Tus datos se guardan en tu cuenta (y una copia en este navegador). · IRONLOG v' + VERSION
+    : 'Tus datos se guardan solo en este navegador. · IRONLOG v' + VERSION;
 }
 
 function rerender(scrollTop = true) {
@@ -1336,7 +1358,7 @@ const ACTIONS = {
   pickCover: id => { coverFor = coverFor === id ? null : id; paintDays(); },
   setCover: (id, k) => { dayDraft(id).cover = k; coverFor = null; paintDays(); },
   openDays, addDay, hideDay, showDay, moveDay, saveDays, closeModal,
-  openMove, moveSession, goDate, discardDraft, logout, useGuest, openModal, saveSession, deleteSession, copyWeights, setVal, setBar,
+  useStart, openMove, moveSession, goDate, discardDraft, logout, useGuest, openModal, saveSession, deleteSession, copyWeights, setVal, setBar,
   setMode, setTrack, addSet, removeSet, moveEx, removeEx,
 };
 ['click', 'input', 'change'].forEach(type => document.addEventListener(type, ev => {
