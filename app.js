@@ -307,8 +307,11 @@ window.app = {
 };
 function useGuest() { localStorage.setItem(MODE_KEY, 'guest'); rerender(); }
 function logout() {
+  if (draft?.dirty && !confirm('Tenés un entrenamiento sin guardar. Si salís, se pierde. ¿Salir igual?')) return;
   if (!confirm(auth.sync === 'ok' ? '¿Cerrar sesión? Tus datos quedan guardados en tu cuenta.'
     : 'Hay cambios que todavía NO se subieron a tu cuenta. Si salís ahora, se pierden. ¿Salir igual?')) return;
+  localStorage.removeItem(DRAFT_KEY); // por si es una compu compartida
+  if (draft) draft.dirty = false;
   localStorage.removeItem(MODE_KEY);
   window.cloud?.logout();
 }
@@ -519,6 +522,80 @@ function prevEntry(exId, beforeDate) {
   return prev ? { date: prev.date, entry: prev.entries.find(e => e.exId === exId) } : null;
 }
 
+/* ---------- Borrador automático ----------
+   Mientras cargás pesos, lo escrito se copia en este navegador después de cada
+   cambio. Si cambiás la fecha, entrás a otra pantalla o se cierra la página,
+   al volver sigue ahí. Se borra recién cuando guardás el entrenamiento. */
+const DRAFT_KEY = 'ironlog-drafts';
+const DRAFT_DAYS = 14; // los borradores más viejos se descartan solos
+// Cada cuenta tiene los suyos: en una compu compartida no se mezclan
+const draftId = (day, date) => `${auth.user?.uid ?? 'local'}|${day}|${date}`;
+function readDrafts() {
+  try {
+    const all = JSON.parse(localStorage.getItem(DRAFT_KEY)) || {};
+    return Object.fromEntries(Object.entries(all).filter(([, d]) => Array.isArray(d?.entries) && Date.now() - d.at < DRAFT_DAYS * 864e5));
+  } catch (e) { return {}; }
+}
+function writeDrafts(all) {
+  try {
+    if (Object.keys(all).length) localStorage.setItem(DRAFT_KEY, JSON.stringify(all));
+    else localStorage.removeItem(DRAFT_KEY);
+  } catch (e) { console.warn('No se pudo guardar el borrador', e); }
+}
+function stashDraft() {
+  if (!draft?.dirty) return;
+  writeDrafts({ ...readDrafts(), [draftId(draft.day, draft.date)]: { at: Date.now(), entries: draft.entries } });
+}
+function dropDraft(day, date) {
+  const all = readDrafts();
+  delete all[draftId(day, date)];
+  writeDrafts(all);
+}
+// Pone lo que habías escrito encima de la planilla recién armada
+function restoreDraft() {
+  const saved = readDrafts()[draftId(draft.day, draft.date)];
+  if (!saved) return;
+  const old = list(saved.entries).filter(e => okId(e.exId)).map(okEntry);
+  draft.entries.forEach(e => {
+    const o = old.find(x => x.exId === e.exId);
+    if (!o) return;
+    const track = o.track ?? 'series';
+    // Las pistas grises son de la fecha elegida: las tomamos de la planilla nueva
+    const ph = e.track === track ? e.sets.map(s => s.ph) : [];
+    Object.assign(e, { mode: o.mode, track, bar: o.bar ?? '', sets: o.sets.map((s, j) => ({ ...s, ph: ph[j] })) });
+  });
+  draft.dirty = draft.restored = true;
+}
+function discardDraft() {
+  if (!confirm('¿Descartar lo que cargaste sin guardar?')) return;
+  dropDraft(draft.day, draft.date);
+  buildDraft(draft.day, draft.date);
+  rerender(false);
+}
+
+// Cambiar la fecha = "esto que cargué fue otro día": los datos se van con vos
+function goDate(day, el) {
+  const from = draft.date, to = el.value;
+  if (!to) { el.value = from; return; } // fecha a medio escribir: no hacemos nada
+  if (to === from) return;
+  if (draft.dirty && draft.editing) {
+    // Estabas corrigiendo un entrenamiento ya guardado: lo que tocaste es de ESE día.
+    // Queda como borrador ahí, y vamos a la otra fecha.
+    stashDraft();
+    toast('Tus cambios del otro día quedaron como borrador');
+  } else if (draft.dirty) {
+    const busy = db.sessions.some(s => s.day === day && s.date === to) || readDrafts()[draftId(day, to)];
+    if (busy && !confirm(`Ya hay datos de ${dayName(day)} el ${fmtLong(to)}. ¿Reemplazarlos por lo que acabás de cargar? (No se guarda hasta que toques el botón)`)) {
+      el.value = from; return;
+    }
+    dropDraft(day, from);
+    draft.date = to;
+    stashDraft(); // al abrir la fecha nueva, restoreDraft lo vuelve a poner
+    toast('Fecha cambiada. Tus datos siguen acá');
+  }
+  location.hash = `#/dia/${day}/${to}`;
+}
+
 function buildDraft(day, date) {
   const existing = db.sessions.find(s => s.day === day && s.date === date);
   const routine = db.routines[day];
@@ -546,6 +623,7 @@ function buildDraft(day, date) {
     return { ...common, sets: [blankSet(common.track)] };
   });
   draft = { day, date, entries, editing: !!existing, fromDate };
+  restoreDraft();
 }
 
 function lastTime(exId, beforeDate) {
@@ -601,7 +679,11 @@ function renderDay(day) {
     <button class="btn btn-ghost" data-click='["openModal",null]'>+ Agregar ejercicio</button>
   </div>
 
-  ${draft.fromDate ? `<div class="glass banner">
+  ${draft.restored ? `<div class="glass banner">
+    <div><b>Tenés datos sin guardar</b>
+    <small>Recuperamos lo que habías cargado. Tocá "${draft.editing ? 'Actualizar' : 'Guardar'} entrenamiento" para que quede en tu historial.</small></div>
+    <button class="btn btn-ghost btn-sm" data-click='["discardDraft"]'>Descartar</button>
+  </div>` : draft.fromDate ? `<div class="glass banner">
     <div><b>Rutina cargada desde tu sesión del ${fmtShort(parseD(draft.fromDate))}</b>
     <small>Mismas series y reps. Solo completá los pesos — en gris ves lo que levantaste la última vez.</small></div>
     <button class="btn btn-ghost btn-sm" data-click='["copyAll"]'>↺ Repetir todos los pesos</button>
@@ -777,12 +859,15 @@ function saveSession() {
   if (idx >= 0) entries.push(...db.sessions[idx].entries.filter(o => o.sets.length && !entries.some(e => e.exId === o.exId)));
   const session = { id: idx >= 0 ? db.sessions[idx].id : `${draft.day}_${draft.date}`, day: draft.day, date: draft.date, entries };
   if (idx >= 0) db.sessions[idx] = session; else db.sessions.push(session);
-  save(); draft.editing = true; draft.dirty = false; toast('¡Entrenamiento guardado! 💪'); rerender(false);
+  save(); draft.editing = true; draft.dirty = draft.restored = false;
+  dropDraft(draft.day, draft.date);
+  toast('¡Entrenamiento guardado! 💪'); rerender(false);
 }
 function deleteSession(id) {
   const s = db.sessions.find(x => x.id === id);
   if (!confirm(`¿Borrar la sesión del ${fmtLong(s.date)}? No se puede deshacer.`)) return;
   db.sessions = db.sessions.filter(x => x.id !== id); save();
+  dropDraft(s.day, s.date);
   if (draft && draft.date === s.date && draft.day === s.day) buildDraft(draft.day, draft.date);
   rerender(false);
 }
@@ -1127,7 +1212,6 @@ window.addEventListener('hashchange', () => {
 const ACTIONS = {
   week: n => { weekOffset += n; rerender(); },
   month: n => { calOffset += n; rerender(false); },
-  goDate: (day, el) => { location.hash = `#/dia/${day}/${el.value}`; },
   pickProgress: el => { progEx = el.value; rerender(false); },
   pickEquip: k => { modalEquip = k; paintModal(); },
   typeBar: (i, el) => setBar(i, el.value),
@@ -1139,7 +1223,7 @@ const ACTIONS = {
   pickCover: id => { coverFor = coverFor === id ? null : id; paintDays(); },
   setCover: (id, k) => { dayDraft(id).cover = k; coverFor = null; paintDays(); },
   openDays, addDay, hideDay, showDay, moveDay, saveDays, closeModal,
-  logout, useGuest, openModal, saveSession, deleteSession, copyWeights, setVal, setBar,
+  goDate, discardDraft, logout, useGuest, openModal, saveSession, deleteSession, copyWeights, setVal, setBar,
   setMode, setTrack, addSet, removeSet, moveEx, removeEx,
 };
 ['click', 'input', 'change'].forEach(type => document.addEventListener(type, ev => {
@@ -1147,8 +1231,11 @@ const ACTIONS = {
   if (!el) return;
   const [name, ...args] = JSON.parse(el.dataset[type]);
   if (Object.hasOwn(ACTIONS, name)) ACTIONS[name](...args, el);
+  stashDraft(); // copia de seguridad de lo que vas cargando
 }));
 
+// En el celular, cambiar de app puede cerrar la página sin avisar
+document.addEventListener('visibilitychange', stashDraft);
 window.addEventListener('online', paintAuth);
 window.addEventListener('offline', paintAuth);
 rerender();
