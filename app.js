@@ -560,9 +560,7 @@ function restoreDraft() {
     const o = old.find(x => x.exId === e.exId);
     if (!o) return;
     const track = o.track ?? 'series';
-    // Las pistas grises son de la fecha elegida: las tomamos de la planilla nueva
-    const ph = e.track === track ? e.sets.map(s => s.ph) : [];
-    Object.assign(e, { mode: o.mode, track, bar: o.bar ?? '', sets: o.sets.map((s, j) => ({ ...s, ph: ph[j] })) });
+    Object.assign(e, { mode: o.mode, track, bar: o.bar ?? '', sets: o.sets });
   });
   draft.dirty = draft.restored = true;
 }
@@ -599,7 +597,7 @@ function goDate(day, el) {
 function buildDraft(day, date) {
   const existing = db.sessions.find(s => s.day === day && s.date === date);
   const routine = db.routines[day];
-  let fromDate = null; // fecha de la sesión desde la que precargamos
+  let fromDate = null; // última vez que hiciste esta rutina
   const entries = routine.map(r => {
     const old = existing?.entries.find(e => e.exId === r.id);
     const common = { exId: r.id, name: r.name, equip: r.equip, mode: r.mode, track: trackOf(r), bar: r.bar ?? '' };
@@ -608,19 +606,12 @@ function buildDraft(day, date) {
       return { ...common, mode: old.mode, track: old.track ?? 'series', bar: old.bar ?? '',
                equip: isTime(old) ? old.equip : r.equip, sets: structuredClone(old.sets) };
     }
-    // Caso 2: sesión nueva → copiamos la "forma" de la última vez:
-    // misma cantidad de series y mismas reps, pero el PESO (o el tiempo) vacío para que lo completes.
-    // Lo anterior queda como "pista" gris (ph = placeholder).
+    // Caso 2: día nuevo → los mismos ejercicios de tu rutina, con la planilla limpia:
+    // una sola serie, sin peso ni repeticiones. Lo de la última vez queda guardado
+    // aparte (last), por si querés cargarlo con un botón.
     const prev = existing ? null : prevEntry(r.id, date);
-    if (prev && (prev.entry.track ?? 'series') === common.track) {
-      if (!fromDate || prev.date > fromDate) fromDate = prev.date;
-      return { ...common, sets: prev.entry.sets.map(s => isTime(common)
-        ? { ...blankSet('tiempo'), u: s.u, ph: { t: s.t, inc: s.inc, vel: s.vel } }
-        // Si cambiaste de "total" a "por lado", el número viejo confundiría: no lo mostramos
-        : { w: '', r: s.r, ph: prev.entry.mode === common.mode ? { w: s.w } : {} }) };
-    }
-    // Caso 3: ejercicio que nunca hiciste → una serie vacía
-    return { ...common, sets: [blankSet(common.track)] };
+    if (prev && (!fromDate || prev.date > fromDate)) fromDate = prev.date;
+    return { ...common, sets: [blankSet(common.track)], last: prev?.entry };
   });
   draft = { day, date, entries, editing: !!existing, fromDate };
   restoreDraft();
@@ -629,16 +620,17 @@ function buildDraft(day, date) {
 function lastTime(exId, beforeDate) {
   const p = prevEntry(exId, beforeDate);
   if (!p) return '';
-  const n = p.entry.sets.length;
-  return `Última vez (${fmtShort(parseD(p.date))}): ` + (isTime(p.entry) ? setsText(p.entry) : `${n} ${n === 1 ? 'serie' : 'series'} · máx ${bestText(p.entry)} total`);
+  return `Última vez (${fmtShort(parseD(p.date))}): ${esc(setsText(p.entry))}`;
 }
 
-// Copia los datos de la última vez (los que estaban como pista gris)
-const canCopy = s => Object.entries(s.ph || {}).some(([k, v]) => v && s[k] === '');
+// Carga lo de la última vez. Solo en ejercicios sin tocar: nunca pisa lo que escribiste.
+const isBlank = e => e.sets.every(s => isTime(e) ? !s.t && !s.inc && !s.vel : !s.w && !s.r);
+// Si cambiaste de "total" a "por lado" (o de series a tiempo), lo viejo no sirve para copiar
+const canCopy = e => e.last && isBlank(e) && (e.last.track ?? 'series') === e.track && e.last.mode === e.mode;
 function copyWeights(i) {
   const list = i === undefined ? draft.entries : [draft.entries[i]];
   draft.dirty = true;
-  list.forEach(e => e.sets.forEach(s => Object.entries(s.ph || {}).forEach(([k, v]) => { if (s[k] === '') s[k] = v; })));
+  list.filter(canCopy).forEach(e => { e.sets = structuredClone(e.last.sets); });
   rerender(false);
 }
 
@@ -686,9 +678,9 @@ function renderDay(day) {
     <small>Recuperamos lo que habías cargado. Tocá "${draft.editing ? 'Actualizar' : 'Guardar'} entrenamiento" para que quede en tu historial.</small></div>
     <button class="btn btn-ghost btn-sm" data-click='["discardDraft"]'>Descartar</button>
   </div>` : draft.fromDate ? `<div class="glass banner">
-    <div><b>Rutina cargada desde tu sesión del ${fmtShort(parseD(draft.fromDate))}</b>
-    <small>Mismas series y reps. Solo completá los pesos — en gris ves lo que levantaste la última vez.</small></div>
-    <button class="btn btn-ghost btn-sm" data-click='["copyAll"]'>↺ Repetir todos los pesos</button>
+    <div><b>Mismos ejercicios que el ${fmtShort(parseD(draft.fromDate))}</b>
+    <small>Todo arranca en cero. Debajo de cada ejercicio ves lo que hiciste la última vez.</small></div>
+        <button class="btn btn-ghost btn-sm" data-click='["copyAll"]'>↺ Cargar lo de la última vez</button>
   </div>` : ''}
 
   <div class="ex-list">
@@ -710,7 +702,7 @@ function renderDay(day) {
 // según el idioma del navegador. inputmode abre igual el teclado numérico en el celular.
 function numField(i, j, k, unit, label) {
   const st = draft.entries[i].sets[j];
-  return `<label class="field"><input type="text" inputmode="${k === 'r' ? 'numeric' : 'decimal'}" autocomplete="off" value="${esc(comma(st[k]))}" placeholder="${esc(comma(st.ph?.[k] || '0'))}"
+  return `<label class="field"><input type="text" inputmode="${k === 'r' ? 'numeric' : 'decimal'}" autocomplete="off" value="${esc(comma(st[k]))}" placeholder="0"
     data-input='["setVal",${i},${j},"${k}"]' aria-label="${label} ${j + 1}">${unit}</label>`;
 }
 const totalText = (e, st) => st.w !== '' && (e.mode === 'lado' || Number(e.bar)) ? `= ${fmtN(totalKg(st.w, e.mode, e.bar))} kg` : '';
@@ -732,7 +724,7 @@ function renderEx(e, i) {
         </div>
       </div>
       <div class="hint">${lastTime(e.exId, draft.date)}
-        ${e.sets.some(canCopy) ? `<button class="link-btn" data-click='["copyWeights",${i}]'>↺ ${time ? 'mismos datos' : 'mismos pesos'}</button>` : ''}</div>
+        ${canCopy(e) ? `<button class="link-btn" data-click='["copyWeights",${i}]'>↺ cargar lo mismo</button>` : ''}</div>
       <div class="opts">
         ${e.equip === 'cardio' ? `<div class="seg" role="group" aria-label="Cómo anotar el cardio">
           ${segBtn(time, `["setTrack",${i},"tiempo"]`, 'Tiempo')}${segBtn(!time, `["setTrack",${i},"series"]`, 'Series y peso')}</div>` : ''}
@@ -812,8 +804,8 @@ function setTrack(i, track) {
 function addSet(i) {
   draft.dirty = true;
   const e = draft.entries[i], prev = e.sets.at(-1);
-  // copia la serie anterior: casi siempre repetís (sin la pista gris)
-  e.sets.push(prev ? { ...prev, ph: undefined } : blankSet(e.track));
+  // copia la serie anterior: casi siempre repetís
+  e.sets.push(prev ? { ...prev } : blankSet(e.track));
   rerender(false);
 }
 function removeSet(i, j) { draft.dirty = true; draft.entries[i].sets.splice(j, 1); rerender(false); }
@@ -850,7 +842,7 @@ function saveSession() {
   const num = v => v === '' || v === undefined ? '' : String(Number(v) || 0); // "7." → "7"
   const entries = draft.entries.map(e => ({
     exId: e.exId, name: e.name, equip: e.equip, mode: e.mode, track: e.track, bar: hasBar(e) ? num(e.bar) : '',
-    // Elegimos campo por campo: así la "pista" ph nunca se guarda como dato real
+    // Elegimos campo por campo: así no se cuela nada que no sea un dato real
     sets: isTime(e)
       ? e.sets.filter(s => Number(s.t)).map(s => ({ t: num(s.t), u: s.u, inc: num(s.inc), vel: num(s.vel) }))
       : e.sets.filter(s => s.w !== '' || (NO_WEIGHT_OK.includes(e.equip) && s.r !== '')).map(s => ({ w: num(s.w), r: s.r }))
@@ -915,7 +907,7 @@ function moveSession() {
   const target = current.view === 'cal' ? `#/calendario/${to}` : wasOpen ? `#/dia/${s.day}/${to}` : location.hash;
   if (wasOpen) draft.dirty = false; // ya viajó: que no se copie de nuevo en la fecha vieja
   if (target !== location.hash) { location.hash = target; return; }
-  // Seguís en la misma pantalla: actualizamos las pistas, salvo que estés escribiendo
+  // Seguís en la misma pantalla: actualizamos el "última vez", salvo que estés escribiendo
   if (current.view === 'day' && !draft.dirty) buildDraft(draft.day, draft.date);
   rerender(false);
 }
