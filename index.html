@@ -150,14 +150,25 @@ th{color:var(--ink-soft);font-weight:500;font-size:var(--fs-xs);text-transform:u
 .seg button{border:0;background:transparent;padding:6px var(--s3);border-radius:999px;font-size:var(--fs-xs);font-weight:600;color:var(--ink-soft);transition:var(--t)}
 .seg button.on{background:var(--accent);color:#fff}
 
+.opts{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);margin:var(--s3) 0}
+.opts .seg{margin:0}
+.bar-opt{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);font-size:var(--fs-xs);font-weight:600;color:var(--ink-soft)}
+.bar-opt .field{width:88px}
+[hidden]{display:none!important}
+
 .sets{display:grid;gap:var(--s2)}
 .set-row{display:grid;grid-template-columns:28px 1fr 1fr auto 32px;gap:var(--s2);align-items:center}
 .set-row .n{font-family:var(--font-display);color:var(--ink-soft)}
 .field{display:flex;align-items:center;background:rgba(0,0,0,.25);border:1px solid var(--glass-line);border-radius:var(--r-sm);padding:0 var(--s2)}
 .field:focus-within{border-color:var(--accent-hi)}
 .field input{width:100%;background:transparent;border:0;padding:var(--s2) var(--s1);outline:none;min-width:0}
+.set-row.cardio{grid-template-columns:28px 1.3fr 1fr 1fr 32px}
+.field select{background:transparent;border:0;color:var(--ink);font-size:var(--fs-xs);font-weight:600;outline:none;padding:var(--s1) 0}
+.field select option{color:#000}
+.field input::placeholder{color:var(--ink-soft);opacity:.7}
 .field span{font-size:var(--fs-xs);color:var(--ink-soft);white-space:nowrap}
 .total{font-size:var(--fs-xs);color:var(--ink-soft);min-width:72px;text-align:right}
+.total:empty{min-width:0}
 .add-set{justify-self:start;margin-top:var(--s1)}
 
 .save-bar{position:sticky;bottom:var(--s3);margin-top:var(--s4);padding:var(--s3);display:flex;justify-content:space-between;align-items:center;gap:var(--s3);flex-wrap:wrap;z-index:5;background:rgba(10,42,107,.75)}
@@ -251,6 +262,11 @@ footer{color:var(--ink-soft);font-size:var(--fs-xs);text-align:center;padding:va
   .cal-day{min-height:52px;padding:2px}
   .dot{font-size:0;width:8px;height:8px;padding:0}
   .ex .ill{max-width:260px}
+  .set-row.cardio{grid-template-columns:20px 1fr 1fr 32px}
+  .set-row.cardio .field:nth-child(2){grid-column:2/4}
+  .set-row.cardio .icon-btn{grid-column:4;grid-row:1}
+  .set-row.cardio .field:nth-child(3){grid-column:2}
+  .set-row.cardio .field:nth-child(4){grid-column:3}
   .equip-grid{grid-template-columns:repeat(2,1fr)}
   .mini-grid{grid-template-columns:1fr 1fr;row-gap:var(--s2)}
   .mini-grid div:nth-child(3){border:0;padding:0}
@@ -260,7 +276,9 @@ footer{color:var(--ink-soft);font-size:var(--fs-xs);text-align:center;padding:va
   .days{grid-template-columns:1fr}
   .week-grid{grid-template-columns:repeat(2,1fr)}
   .set-row{grid-template-columns:20px 1fr 1fr 32px}
-  .set-row .total{display:none}
+  /* El total baja a su propio renglón; en cardio, velocidad e inclinación también */
+  .set-row .total{order:1;grid-column:2/-1;text-align:left}
+  .set-row .total:empty{display:none}
 }
 </style>
 </head>
@@ -283,12 +301,20 @@ footer{color:var(--ink-soft);font-size:var(--fs-xs);text-align:center;padding:va
     <div class="form-row">
       <label for="exName">Nombre del ejercicio</label>
       <input type="text" id="exName" placeholder="Ej: Press inclinado en máquina" maxlength="60">
+      <small class="tag" id="editNote" hidden>El historial se mantiene unido a este ejercicio. Si es otro distinto, mejor agregá uno nuevo.</small>
     </div>
     <div class="form-row">
-      <label>Tipo de equipo (define la ilustración)</label>
+      <label>Portada: tipo de equipo</label>
       <div class="equip-grid" id="equipGrid"></div>
     </div>
-    <div class="form-row">
+    <div class="form-row" id="trackRow" hidden>
+      <label>¿Cómo anotás el cardio?</label>
+      <div class="seg" id="trackSeg">
+        <button type="button" data-track="tiempo" class="on">Tiempo (cinta, bici…)</button>
+        <button type="button" data-track="series">Series y peso</button>
+      </div>
+    </div>
+    <div class="form-row" id="modeRow">
       <label>¿Cómo anotás el peso?</label>
       <div class="seg" id="modeSeg">
         <button type="button" data-mode="total" class="on">Peso total</button>
@@ -589,8 +615,39 @@ const fmtLong = s => parseD(s).toLocaleDateString('es-AR', { weekday: 'long', da
 
 /* ---------- Cálculos de peso ---------- */
 // "Por lado" = lo que cargás en UN lado (ej: prensa). El total es el doble.
-const totalKg = (w, mode) => (Number(w) || 0) * (mode === 'lado' ? 2 : 1);
-const sessionVolume = s => s.entries.reduce((a, e) => a + e.sets.reduce((b, st) => b + totalKg(st.w, e.mode) * (Number(st.r) || 0), 0), 0);
+// "bar" = peso de la barra: se suma UNA sola vez, después de duplicar los discos.
+const totalKg = (w, mode, bar) => w === '' ? 0 : (Number(w) || 0) * (mode === 'lado' ? 2 : 1) + (Number(bar) || 0);
+
+/* Dos formas de anotar un ejercicio (e.track):
+     'series' → peso y repeticiones:          { w, r }
+     'tiempo' → cardio, ej. caminar en cinta: { t, u: 'min'|'h', inc, vel }
+   Lo guardado antes de que existiera esta opción no tiene track: son series. */
+const isTime = e => e.track === 'tiempo';
+const mins = st => (Number(st.t) || 0) * (st.u === 'h' ? 60 : 1);
+const sessionVolume = s => s.entries.reduce((a, e) => isTime(e) ? a : a + e.sets.reduce((b, st) => b + totalKg(st.w, e.mode, e.bar) * (Number(st.r) || 0), 0), 0);
+const sessionMins = s => s.entries.reduce((a, e) => isTime(e) ? a + bestOf(e) : a, 0);
+// El número que resume un ejercicio: minutos totales, o el peso más alto
+const bestOf = e => isTime(e) ? e.sets.reduce((a, st) => a + mins(st), 0)
+  : Math.max(0, ...e.sets.map(st => totalKg(st.w, e.mode, e.bar)));
+
+/* ---------- Números con coma ----------
+   En Argentina escribimos 7,5 pero JavaScript solo entiende 7.5.
+   Guardamos con punto (para poder calcular) y mostramos con coma. */
+const cleanNum = v => { const [a, ...b] = String(v).replace(/,/g, '.').replace(/[^\d.]/g, '').split('.'); return b.length ? a + '.' + b.join('') : a; };
+const comma = v => String(v ?? '').replace('.', ',');
+const fmtN = n => n.toLocaleString('es-AR', { maximumFractionDigits: 2 });
+const fmtMins = m => m < 60 ? `${fmtN(m)} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${fmtN(m % 60)} min` : ''}`;
+const bestText = e => isTime(e) ? fmtMins(bestOf(e)) : `${fmtN(bestOf(e))} kg`;
+
+// Las series de un ejercicio en palabras (lo usan la semana, el calendario y el progreso)
+function setsText(e) {
+  if (isTime(e)) return e.sets.map(st => [`${comma(st.t)} ${st.u === 'h' ? 'h' : 'min'}`,
+    st.vel && `${comma(st.vel)} km/h`, st.inc && `${comma(st.inc)}% inclinación`].filter(Boolean).join(', ')).join(' · ');
+  const list = e.sets.map(st => st.w === '' ? `${st.r} reps` : `${comma(st.w)} ${e.mode === 'lado' ? 'kg/lado' : 'kg'} × ${st.r || 0}`).join(' · ');
+  return Number(e.bar) ? `${list} (+ barra ${comma(e.bar)} kg)` : list;
+}
+// Nombre actual del ejercicio: si lo renombraste, el historial también muestra el nuevo
+const exName = e => Object.values(db.routines).flat().find(r => r.id === e.exId)?.name ?? e.name;
 const dayName = id => DAYS.find(d => d.id === id)?.name ?? id;
 
 // Escapamos texto del usuario antes de meterlo en HTML (evita que un "<" rompa la página)
@@ -690,9 +747,7 @@ function renderWeek() {
 
   // Tabla: cada ejercicio hecho en la semana con su mejor peso
   const rows = weekSessions.flatMap(s => s.entries.filter(e => e.sets.length).map(e => {
-    const best = Math.max(...e.sets.map(st => totalKg(st.w, e.mode)));
-    const detail = e.sets.map(st => `${st.w || 0}${e.mode === 'lado' ? '×2' : ''}kg × ${st.r || 0}`).join(' · ');
-    return `<tr><td>${fmtShort(parseD(s.date))}</td><td>${dayName(s.day)}</td><td>${esc(e.name)}</td><td>${detail}</td><td><b>${best} kg</b></td></tr>`;
+    return `<tr><td>${fmtShort(parseD(s.date))}</td><td>${dayName(s.day)}</td><td>${esc(exName(e))}</td><td>${setsText(e)}</td><td><b>${bestText(e)}</b></td></tr>`;
   })).join('');
 
   return `
@@ -706,7 +761,7 @@ function renderWeek() {
     </div>
     <div class="week-grid">${cells}</div>
     <div class="glass week-table">
-      ${rows ? `<table><thead><tr><th>Fecha</th><th>Rutina</th><th>Ejercicio</th><th>Series</th><th>Máx. total</th></tr></thead><tbody>${rows}</tbody></table>`
+      ${rows ? `<table><thead><tr><th>Fecha</th><th>Rutina</th><th>Ejercicio</th><th>Detalle</th><th>Máximo / tiempo</th></tr></thead><tbody>${rows}</tbody></table>`
              : `<div class="empty">No hay pesos anotados esta semana.</div>`}
     </div>`;
 }
@@ -720,11 +775,18 @@ let draft = null; // {day, date, entries:[...]}
 
 // Ejercicios donde con las reps alcanza (no siempre hay peso)
 const NO_WEIGHT_OK = ['corporal', 'cardio'];
+// Equipos que tienen una barra para sumar
+const BAR_EQUIP = ['barra', 'smith'];
+const hasBar = e => !isTime(e) && (BAR_EQUIP.includes(e.equip) || Number(e.bar) > 0);
+// El cardio arranca por tiempo, salvo que hayas elegido series
+const trackOf = r => r.equip === 'cardio' ? (r.track || 'tiempo') : 'series';
+const blankSet = track => track === 'tiempo' ? { t: '', u: 'min', inc: '', vel: '' } : { w: '', r: '' };
 
 // Busca la última vez que hiciste ese ejercicio ANTES de la fecha elegida.
 // Devuelve { date, entry } o null.
 function prevEntry(exId, beforeDate) {
-  const prev = db.sessions.filter(s => s.date < beforeDate && s.entries.some(e => e.exId === exId))
+  // Solo cuentan las veces que anotaste algo (si lo salteaste, buscamos la anterior)
+  const prev = db.sessions.filter(s => s.date < beforeDate && s.entries.some(e => e.exId === exId && e.sets.length))
     .sort((a, b) => b.date.localeCompare(a.date))[0];
   return prev ? { date: prev.date, entry: prev.entries.find(e => e.exId === exId) } : null;
 }
@@ -735,19 +797,25 @@ function buildDraft(day, date) {
   let fromDate = null; // fecha de la sesión desde la que precargamos
   const entries = routine.map(r => {
     const old = existing?.entries.find(e => e.exId === r.id);
+    const common = { exId: r.id, name: r.name, equip: r.equip, mode: r.mode, track: trackOf(r), bar: r.bar ?? '' };
     // Caso 1: ya había sesión ESE día → la mostramos tal cual para editarla
-    if (old) return { exId: r.id, name: r.name, equip: r.equip, mode: old.mode, sets: structuredClone(old.sets) };
+    if (old?.sets.length) {
+      return { ...common, mode: old.mode, track: old.track ?? 'series', bar: old.bar ?? '',
+               equip: isTime(old) ? old.equip : r.equip, sets: structuredClone(old.sets) };
+    }
     // Caso 2: sesión nueva → copiamos la "forma" de la última vez:
-    // misma cantidad de series y mismas reps, pero el PESO vacío para que lo completes.
-    // El peso anterior queda como "pista" gris (ph = placeholder).
+    // misma cantidad de series y mismas reps, pero el PESO (o el tiempo) vacío para que lo completes.
+    // Lo anterior queda como "pista" gris (ph = placeholder).
     const prev = existing ? null : prevEntry(r.id, date);
-    if (prev) {
+    if (prev && (prev.entry.track ?? 'series') === common.track) {
       if (!fromDate || prev.date > fromDate) fromDate = prev.date;
-      return { exId: r.id, name: r.name, equip: r.equip, mode: prev.entry.mode,
-               sets: prev.entry.sets.map(s => ({ w: '', r: s.r, ph: s.w })) };
+      return { ...common, sets: prev.entry.sets.map(s => isTime(common)
+        ? { ...blankSet('tiempo'), u: s.u, ph: { t: s.t, inc: s.inc, vel: s.vel } }
+        // Si cambiaste de "total" a "por lado", el número viejo confundiría: no lo mostramos
+        : { w: '', r: s.r, ph: prev.entry.mode === common.mode ? { w: s.w } : {} }) };
     }
     // Caso 3: ejercicio que nunca hiciste → una serie vacía
-    return { exId: r.id, name: r.name, equip: r.equip, mode: r.mode, sets: [{ w: '', r: '' }] };
+    return { ...common, sets: [blankSet(common.track)] };
   });
   draft = { day, date, entries, editing: !!existing, fromDate };
 }
@@ -755,15 +823,16 @@ function buildDraft(day, date) {
 function lastTime(exId, beforeDate) {
   const p = prevEntry(exId, beforeDate);
   if (!p) return '';
-  const best = Math.max(0, ...p.entry.sets.map(st => totalKg(st.w, p.entry.mode)));
-  return `Última vez (${fmtShort(parseD(p.date))}): ${p.entry.sets.length} series · máx ${best} kg total`;
+  const n = p.entry.sets.length;
+  return `Última vez (${fmtShort(parseD(p.date))}): ` + (isTime(p.entry) ? setsText(p.entry) : `${n} ${n === 1 ? 'serie' : 'series'} · máx ${bestText(p.entry)} total`);
 }
 
-// Copia los pesos de la última vez (los que estaban como pista gris)
+// Copia los datos de la última vez (los que estaban como pista gris)
+const canCopy = s => Object.entries(s.ph || {}).some(([k, v]) => v && s[k] === '');
 function copyWeights(i) {
   const list = i === undefined ? draft.entries : [draft.entries[i]];
   draft.dirty = true;
-  list.forEach(e => e.sets.forEach(s => { if (s.w === '' && s.ph !== undefined) s.w = s.ph; }));
+  list.forEach(e => e.sets.forEach(s => Object.entries(s.ph || {}).forEach(([k, v]) => { if (s[k] === '') s[k] = v; })));
   rerender(false);
 }
 
@@ -779,7 +848,7 @@ function renderDay(day) {
     lastWeek = wk;
     return `${label}<div class="glass h-item">
       <div><b style="text-transform:capitalize">${fmtLong(s.date)}</b>
-      <small>${s.entries.filter(e => e.sets.length).length} ejercicios · ${Math.round(sessionVolume(s)).toLocaleString('es-AR')} kg de volumen</small></div>
+      <small>${s.entries.filter(e => e.sets.length).length} ejercicios · ${Math.round(sessionVolume(s)).toLocaleString('es-AR')} kg de volumen${sessionMins(s) ? ` · ${fmtMins(sessionMins(s))} de cardio` : ''}</small></div>
       <div style="display:flex;gap:8px">
         <a class="btn btn-ghost btn-sm" href="#/dia/${day}/${s.date}">Ver / editar</a>
         <button class="icon-btn danger" onclick="deleteSession('${s.id}')" aria-label="Borrar sesión">×</button>
@@ -825,37 +894,63 @@ function renderDay(day) {
   </section>`;
 }
 
+// Un campo numérico. Es type="text" a propósito: type="number" rechaza la coma
+// según el idioma del navegador. inputmode abre igual el teclado numérico en el celular.
+function numField(i, j, k, unit, label) {
+  const st = draft.entries[i].sets[j];
+  return `<label class="field"><input type="text" inputmode="${k === 'r' ? 'numeric' : 'decimal'}" autocomplete="off" value="${esc(comma(st[k]))}" placeholder="${esc(comma(st.ph?.[k] || '0'))}"
+    oninput="setVal(${i},${j},'${k}',this)" aria-label="${label} ${j + 1}">${unit}</label>`;
+}
+const totalText = (e, st) => st.w !== '' && (e.mode === 'lado' || Number(e.bar)) ? `= ${fmtN(totalKg(st.w, e.mode, e.bar))} kg` : '';
+const segBtn = (on, click, text) => `<button class="${on ? 'on' : ''}" aria-pressed="${!!on}" onclick="${click}">${text}</button>`;
+
 function renderEx(e, i) {
-  const lado = e.mode === 'lado';
+  const lado = e.mode === 'lado', time = isTime(e);
+  const del = j => `<button class="icon-btn danger" onclick="removeSet(${i},${j})" aria-label="Quitar ${time ? 'tramo' : 'serie'}">−</button>`;
   return `<article class="glass ex">
     <div class="ill">${EQUIP[e.equip].svg()}</div>
     <div>
       <div class="ex-top">
         <div><h3>${esc(e.name)}</h3><span class="tag">${EQUIP[e.equip].label}</span></div>
         <div class="ex-actions">
+          <button class="icon-btn" onclick="openModal(${i})" aria-label="Editar nombre y portada" title="Editar nombre y portada">✎</button>
           <button class="icon-btn" onclick="moveEx(${i},-1)" aria-label="Subir">↑</button>
           <button class="icon-btn" onclick="moveEx(${i},1)" aria-label="Bajar">↓</button>
           <button class="icon-btn danger" onclick="removeEx(${i})" aria-label="Quitar de la rutina">×</button>
         </div>
       </div>
       <div class="hint">${lastTime(e.exId, draft.date)}
-        ${e.sets.some(s => s.w === '' && s.ph !== undefined) ? `<button class="link-btn" onclick="copyWeights(${i})">↺ mismos pesos</button>` : ''}</div>
-      <div class="seg" role="group" aria-label="Tipo de peso">
-        <button class="${!lado ? 'on' : ''}" onclick="setMode(${i},'total')">Peso total</button>
-        <button class="${lado ? 'on' : ''}" onclick="setMode(${i},'lado')">Por lado</button>
+        ${e.sets.some(canCopy) ? `<button class="link-btn" onclick="copyWeights(${i})">↺ ${time ? 'mismos datos' : 'mismos pesos'}</button>` : ''}</div>
+      <div class="opts">
+        ${e.equip === 'cardio' ? `<div class="seg" role="group" aria-label="Cómo anotar el cardio">
+          ${segBtn(time, `setTrack(${i},'tiempo')`, 'Tiempo')}${segBtn(!time, `setTrack(${i},'series')`, 'Series y peso')}</div>` : ''}
+        ${time ? '' : `<div class="seg" role="group" aria-label="Tipo de peso">
+          ${segBtn(!lado, `setMode(${i},'total')`, 'Peso total')}${segBtn(lado, `setMode(${i},'lado')`, 'Por lado')}</div>`}
+        ${hasBar(e) ? `<div class="bar-opt"><span>Barra</span>
+          <div class="seg" role="group" aria-label="Peso de la barra" id="bar-${i}">
+            ${['', '10', '15', '20'].map(b => `<button data-bar="${b}" class="${(Number(e.bar) || '') == b ? 'on' : ''}" onclick="setBar(${i},'${b}',true)">${b ? b + ' kg' : 'No sumar'}</button>`).join('')}</div>
+          <label class="field"><input type="text" inputmode="decimal" autocomplete="off" id="barIn-${i}" value="${esc(comma(e.bar))}" placeholder="Otro"
+            oninput="setBar(${i},this.value)" onchange="save()" aria-label="Otro peso de barra"><span>kg</span></label></div>` : ''}
       </div>
       <div class="sets">
-        ${e.sets.map((st, j) => `
+        ${e.sets.map((st, j) => time ? `
+        <div class="set-row cardio">
+          <span class="n">${j + 1}</span>
+          ${numField(i, j, 't', `<select onchange="setUnit(${i},${j},this.value)" aria-label="Unidad de tiempo">
+            <option value="min" ${st.u !== 'h' ? 'selected' : ''}>min</option><option value="h" ${st.u === 'h' ? 'selected' : ''}>horas</option></select>`, 'Tiempo del tramo')}
+          ${numField(i, j, 'vel', '<span>km/h</span>', 'Velocidad del tramo')}
+          ${numField(i, j, 'inc', '<span>% incl.</span>', 'Inclinación del tramo')}
+          ${del(j)}
+        </div>` : `
         <div class="set-row">
           <span class="n">${j + 1}</span>
-          <label class="field"><input type="number" inputmode="decimal" min="0" step="0.5" value="${st.w}" placeholder="${st.ph !== undefined && st.ph !== '' ? esc(st.ph) : '0'}"
-              oninput="setVal(${i},${j},'w',this.value)" aria-label="Peso serie ${j + 1}"><span>${lado ? 'kg/lado' : 'kg'}</span></label>
-          <label class="field"><input type="number" inputmode="numeric" min="0" step="1" value="${st.r}" placeholder="0"
-              oninput="setVal(${i},${j},'r',this.value)" aria-label="Repeticiones serie ${j + 1}"><span>reps</span></label>
-          <span class="total" id="tot-${i}-${j}">${lado ? '= ' + totalKg(st.w, 'lado') + ' kg' : ''}</span>
-          <button class="icon-btn danger" onclick="removeSet(${i},${j})" aria-label="Quitar serie">−</button>
+          ${numField(i, j, 'w', `<span>${lado ? 'kg/lado' : 'kg'}</span>`, 'Peso serie')}
+          ${numField(i, j, 'r', '<span>reps</span>', 'Repeticiones serie')}
+          <span class="total" id="tot-${i}-${j}">${totalText(e, st)}</span>
+          ${del(j)}
         </div>`).join('')}
-        <button class="btn btn-ghost btn-sm add-set" onclick="addSet(${i})">+ Serie</button>
+        ${time ? '<small class="tag">Velocidad e inclinación son opcionales.</small>' : ''}
+        <button class="btn btn-ghost btn-sm add-set" onclick="addSet(${i})">+ ${time ? 'Tramo' : 'Serie'}</button>
       </div>
     </div>
   </article>`;
@@ -863,24 +958,57 @@ function renderEx(e, i) {
 
 /* ---------- Acciones sobre el borrador ---------- */
 // draft.dirty = "hay cosas escritas sin guardar": evita que la sincronización las borre
-function setVal(i, j, k, v) {
+function setVal(i, j, k, input) {
   draft.dirty = true;
+  const v = k === 'r' ? input.value.replace(/\D/g, '') : cleanNum(input.value);
+  if (input.value !== comma(v)) input.value = comma(v); // "7.5" pasa a "7,5" y las letras se descartan
   draft.entries[i].sets[j][k] = v;
-  // Actualizamos solo el "= X kg" sin redibujar todo (si redibujáramos, perderías el foco del input)
+  if (k === 'w') paintTotals(i);
+}
+// Actualizamos solo los "= X kg" sin redibujar todo (si redibujáramos, perderías el foco del input)
+function paintTotals(i) {
   const e = draft.entries[i];
-  if (k === 'w' && e.mode === 'lado') document.getElementById(`tot-${i}-${j}`).textContent = '= ' + totalKg(v, 'lado') + ' kg';
+  e.sets.forEach((st, j) => { document.getElementById(`tot-${i}-${j}`).textContent = totalText(e, st); });
+}
+const routineOf = i => db.routines[draft.day].find(x => x.id === draft.entries[i].exId);
+
+function setUnit(i, j, u) { draft.dirty = true; draft.entries[i].sets[j].u = u; }
+// Peso de la barra: queda recordado en la rutina para la próxima vez
+function setBar(i, v, fromButton) {
+  draft.dirty = true;
+  const bar = cleanNum(v), e = draft.entries[i], r = routineOf(i), input = document.getElementById(`barIn-${i}`);
+  e.bar = bar;
+  if (r) r.bar = bar;
+  input.value = comma(bar);
+  document.querySelectorAll(`#bar-${i} button`).forEach(b => b.classList.toggle('on', b.dataset.bar == (Number(bar) || '')));
+  paintTotals(i);
+  if (fromButton) save(); // al escribir a mano se guarda recién al salir del campo
+}
+// Pasar de tiempo a series (o al revés) sin perder lo que ya habías escrito en el otro
+function changeTrack(e, track) {
+  if (e.track === track) return;
+  [e.sets, e.alt] = [e.alt || [blankSet(track)], e.sets];
+  e.track = track;
+}
+function setTrack(i, track) {
+  draft.dirty = true;
+  changeTrack(draft.entries[i], track);
+  const r = routineOf(i);
+  if (r) { r.track = track; save(); }
+  rerender(false);
 }
 function addSet(i) {
   draft.dirty = true;
-  const s = draft.entries[i].sets; const prev = s.at(-1);
-  s.push({ w: prev?.w ?? '', r: prev?.r ?? '' }); // copia la serie anterior: casi siempre repetís peso
+  const e = draft.entries[i], prev = e.sets.at(-1);
+  // copia la serie anterior: casi siempre repetís (sin la pista gris)
+  e.sets.push(prev ? { ...prev, ph: undefined } : blankSet(e.track));
   rerender(false);
 }
 function removeSet(i, j) { draft.dirty = true; draft.entries[i].sets.splice(j, 1); rerender(false); }
 function setMode(i, m) {
   draft.dirty = true;
   draft.entries[i].mode = m;
-  const r = db.routines[draft.day].find(x => x.id === draft.entries[i].exId);
+  const r = routineOf(i);
   if (r) { r.mode = m; save(); } // recordamos tu preferencia para la próxima vez
   rerender(false);
 }
@@ -904,13 +1032,21 @@ function saveSession() {
   // - Con peso cargado → siempre.
   // - Sin peso → solo en peso corporal / cardio (ahí las reps solas tienen sentido).
   // Así, si salteaste un ejercicio y solo quedaron las reps precargadas, no se guarda "basura".
+  // En cardio por tiempo hace falta el tiempo; velocidad e inclinación son opcionales.
+  const noTime = draft.entries.find(e => isTime(e) && e.sets.some(s => !Number(s.t) && (s.vel || s.inc)));
+  if (noTime) { toast(`Te falta poner el tiempo en "${noTime.name}"`); return; }
+  const num = v => v === '' || v === undefined ? '' : String(Number(v) || 0); // "7." → "7"
   const entries = draft.entries.map(e => ({
-    exId: e.exId, name: e.name, equip: e.equip, mode: e.mode,
-    sets: e.sets.filter(s => s.w !== '' || (NO_WEIGHT_OK.includes(e.equip) && s.r !== ''))
-                .map(s => ({ w: s.w, r: s.r })) // sacamos la "pista" ph antes de guardar
+    exId: e.exId, name: e.name, equip: e.equip, mode: e.mode, track: e.track, bar: hasBar(e) ? num(e.bar) : '',
+    // Elegimos campo por campo: así la "pista" ph nunca se guarda como dato real
+    sets: isTime(e)
+      ? e.sets.filter(s => Number(s.t)).map(s => ({ t: num(s.t), u: s.u, inc: num(s.inc), vel: num(s.vel) }))
+      : e.sets.filter(s => s.w !== '' || (NO_WEIGHT_OK.includes(e.equip) && s.r !== '')).map(s => ({ w: num(s.w), r: s.r }))
   }));
-  if (!entries.some(e => e.sets.length)) { toast('Cargá al menos un peso antes de guardar'); return; }
+  if (!entries.some(e => e.sets.length)) { toast('Cargá al menos una serie o un tiempo antes de guardar'); return; }
   const idx = db.sessions.findIndex(s => s.day === draft.day && s.date === draft.date);
+  // Si editás un día viejo, conservamos los ejercicios que ya quitaste de la rutina
+  if (idx >= 0) entries.push(...db.sessions[idx].entries.filter(o => o.sets.length && !entries.some(e => e.exId === o.exId)));
   const session = { id: idx >= 0 ? db.sessions[idx].id : `${draft.day}_${draft.date}`, day: draft.day, date: draft.date, entries };
   if (idx >= 0) db.sessions[idx] = session; else db.sessions.push(session);
   save(); draft.editing = true; draft.dirty = false; toast('¡Entrenamiento guardado! 💪'); rerender(false);
@@ -986,8 +1122,8 @@ function renderDayDetail(date) {
         <a class="btn btn-ghost btn-sm" href="#/dia/${s.day}/${s.date}">Editar</a></div>
       ${s.entries.filter(e => e.sets.length).map(e => `
         <div class="det-ex">
-          <b>${esc(e.name)}</b>
-          <small>${e.sets.map(st => st.w !== '' ? `${st.w}${e.mode === 'lado' ? ' kg/lado' : ' kg'} × ${st.r || 0}` : `${st.r} reps`).join(' · ')}</small>
+          <b>${esc(exName(e))}</b>
+          <small>${setsText(e)}</small>
         </div>`).join('')}
     </div>`).join('');
 }
@@ -996,33 +1132,37 @@ function renderDayDetail(date) {
 function renderProgress() {
   // Juntamos todos los ejercicios que aparecen en tus sesiones (sin repetir)
   const all = new Map();
-  db.sessions.forEach(s => s.entries.forEach(e => { if (e.sets.length) all.set(e.exId, e.name); }));
+  db.sessions.forEach(s => s.entries.forEach(e => { if (e.sets.length) all.set(e.exId, exName(e)); }));
   const head = `<div class="sec-head"><div><h2>Progreso por ejercicio</h2>
-    <p>Cuánto levantaste cada semana y cuánto subiste o bajaste.</p></div>`;
+    <p>Cuánto levantaste (o cuánto tiempo hiciste) cada semana y cuánto subiste o bajaste.</p></div>`;
   if (!all.size) return head + `</div><div class="glass empty">Cuando guardes entrenamientos, acá vas a ver tu evolución.</div>`;
   if (!all.has(progEx)) progEx = all.keys().next().value;
 
-  const rows = db.sessions
+  let rows = db.sessions
     .filter(s => s.entries.some(e => e.exId === progEx && e.sets.length))
     .sort((a, b) => a.date.localeCompare(b.date))
     .map(s => {
       const e = s.entries.find(e => e.exId === progEx);
-      const best = Math.max(0, ...e.sets.map(st => totalKg(st.w, e.mode)));
-      return { date: s.date, best, e };
+      return { date: s.date, best: bestOf(e), e };
     });
+
+  // Minutos y kilos no se pueden comparar: mostramos solo las del tipo más reciente
+  const time = isTime(rows.at(-1).e);
+  rows = rows.filter(r => isTime(r.e) === time);
+  const show = n => time ? fmtMins(n) : `${fmtN(n)} kg`;
 
   // Calculamos la diferencia contra la sesión ANTERIOR (por eso recorremos en orden de fecha)
   const body = rows.map((r, i) => {
     const diff = i ? r.best - rows[i - 1].best : null;
     const badge = diff === null ? '<span class="delta">—</span>'
-      : diff > 0 ? `<span class="delta up">▲ +${diff} kg</span>`
-      : diff < 0 ? `<span class="delta down">▼ ${diff} kg</span>`
+      : diff > 0 ? `<span class="delta up">▲ +${show(diff)}</span>`
+      : diff < 0 ? `<span class="delta down">▼ −${show(-diff)}</span>`
       : '<span class="delta">= igual</span>';
     return `<tr>
       <td>Semana del ${fmtShort(weekStart(parseD(r.date)))}</td>
       <td><a href="#/calendario/${r.date}">${fmtShort(parseD(r.date))}</a></td>
-      <td>${r.e.sets.map(st => `${st.w || 0}${r.e.mode === 'lado' ? '×2' : ''} × ${st.r || 0}`).join(' · ')}</td>
-      <td><b>${r.best} kg</b></td><td>${badge}</td></tr>`;
+      <td>${setsText(r.e)}</td>
+      <td><b>${show(r.best)}</b></td><td>${badge}</td></tr>`;
   }).reverse().join(''); // lo más reciente arriba
 
   const firstB = rows[0].best, lastB = rows.at(-1).best;
@@ -1031,39 +1171,66 @@ function renderProgress() {
       ${[...all].map(([id, n]) => `<option value="${id}" ${id === progEx ? 'selected' : ''}>${esc(n)}</option>`).join('')}
     </select></div>
     <div class="glass week-table">
-      <div class="prog-sum">De <b>${firstB} kg</b> a <b>${lastB} kg</b> en ${rows.length} sesiones
-        ${lastB - firstB > 0 ? `<span class="delta up">▲ +${lastB - firstB} kg en total</span>` : ''}</div>
-      <table><thead><tr><th>Semana</th><th>Fecha</th><th>Series</th><th>Máx. total</th><th>vs. anterior</th></tr></thead>
+      <div class="prog-sum">De <b>${show(firstB)}</b> a <b>${show(lastB)}</b> en ${rows.length} ${rows.length === 1 ? 'sesión' : 'sesiones'}
+        ${lastB - firstB > 0 ? `<span class="delta up">▲ +${show(lastB - firstB)} en total</span>` : ''}</div>
+      <table><thead><tr><th>Semana</th><th>Fecha</th><th>Detalle</th><th>${time ? 'Tiempo' : 'Máx. total'}</th><th>vs. anterior</th></tr></thead>
       <tbody>${body}</tbody></table>
     </div>`;
 }
 
-/* ---------- Modal: agregar ejercicio ---------- */
-let modalEquip = 'maquina', modalMode = 'total';
-function openModal() {
-  modalEquip = 'maquina'; modalMode = 'total';
-  document.getElementById('exName').value = '';
+/* ---------- Modal: agregar o editar ejercicio ----------
+   modalId = null → ejercicio nuevo; si no, el id del que estás editando */
+let modalId = null, modalEquip = 'maquina', modalMode = 'total', modalTrack = 'tiempo';
+const $ = id => document.getElementById(id);
+function openModal(i) {
+  const e = draft.entries[i];
+  modalId = e?.exId ?? null;
+  modalEquip = e?.equip ?? 'maquina';
+  modalMode = e?.mode ?? 'total';
+  modalTrack = e && e.equip === 'cardio' ? e.track : 'tiempo';
+  $('exName').value = e?.name ?? '';
+  $('modalTitle').textContent = e ? 'Editar ejercicio' : 'Nuevo ejercicio';
+  $('saveEx').textContent = e ? 'Guardar cambios' : 'Agregar a la rutina';
+  $('editNote').hidden = !e;
   paintModal();
-  document.getElementById('modal').classList.add('open');
-  document.getElementById('exName').focus();
+  $('modal').classList.add('open');
+  $('modal').querySelector('.modal-box').scrollTop = 0;
+  $('exName').focus();
 }
-function closeModal() { document.getElementById('modal').classList.remove('open'); }
+function closeModal() { $('modal').classList.remove('open'); }
 function paintModal() {
-  document.getElementById('equipGrid').innerHTML = Object.entries(EQUIP).map(([k, v]) =>
-    `<button type="button" class="equip ${k === modalEquip ? 'on' : ''}" onclick="modalEquip='${k}';paintModal()">${v.svg()}${v.label}</button>`).join('');
+  $('equipGrid').innerHTML = Object.entries(EQUIP).map(([k, v]) =>
+    `<button type="button" class="equip ${k === modalEquip ? 'on' : ''}" aria-pressed="${k === modalEquip}" onclick="modalEquip='${k}';paintModal()">${v.svg()}${v.label}</button>`).join('');
+  const cardio = modalEquip === 'cardio';
+  $('trackRow').hidden = !cardio;
+  $('modeRow').hidden = cardio && modalTrack === 'tiempo';
   document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === modalMode));
+  document.querySelectorAll('#trackSeg button').forEach(b => b.classList.toggle('on', b.dataset.track === modalTrack));
 }
-document.getElementById('modeSeg').addEventListener('click', e => { if (e.target.dataset.mode) { modalMode = e.target.dataset.mode; paintModal(); } });
-document.getElementById('cancelEx').onclick = closeModal;
-document.getElementById('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+$('modeSeg').addEventListener('click', e => { if (e.target.dataset.mode) { modalMode = e.target.dataset.mode; paintModal(); } });
+$('trackSeg').addEventListener('click', e => { if (e.target.dataset.track) { modalTrack = e.target.dataset.track; paintModal(); } });
+$('cancelEx').onclick = closeModal;
+$('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
-document.getElementById('saveEx').onclick = () => {
-  const name = document.getElementById('exName').value.trim();
+$('saveEx').onclick = () => {
+  const name = $('exName').value.trim();
   if (!name) { toast('Poné un nombre al ejercicio'); return; }
-  const n = ex(name, modalEquip, modalMode);
-  db.routines[draft.day].push(n);
-  draft.entries.push({ exId: n.id, name, equip: modalEquip, mode: modalMode, sets: [{ w: '', r: '' }] });
-  save(); closeModal(); rerender(false); toast(`"${name}" agregado`);
+  const data = { name, equip: modalEquip, mode: modalMode };
+  if (modalEquip === 'cardio') data.track = modalTrack;
+  const track = trackOf(data);
+  if (modalId) {
+    // Editar: el id NO cambia, por eso el historial sigue unido al ejercicio
+    const noBar = BAR_EQUIP.includes(modalEquip) ? {} : { bar: '' };
+    const r = db.routines[draft.day].find(x => x.id === modalId);
+    const e = draft.entries.find(x => x.exId === modalId);
+    if (r) Object.assign(r, data, noBar);
+    if (e) { changeTrack(e, track); Object.assign(e, data, noBar, { track }); draft.dirty = true; }
+  } else {
+    const n = { ...ex(name, modalEquip, modalMode), ...data };
+    db.routines[draft.day].push(n);
+    draft.entries.push({ exId: n.id, ...data, track, bar: '', sets: [blankSet(track)] });
+  }
+  save(); closeModal(); rerender(false); toast(modalId ? 'Cambios guardados' : `"${name}" agregado`);
 };
 
 /* =========================================================
